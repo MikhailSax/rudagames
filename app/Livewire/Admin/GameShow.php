@@ -79,6 +79,17 @@ class GameShow extends Component
     }
 
     #[Computed]
+    public function registrationPhoneList(): string
+    {
+        return $this->registrations
+            ->map(fn (RudaRegistration $registration): string => trim((string) $registration->captain_phone)
+                ?: trim((string) $registration->registrant_phone))
+            ->filter()
+            ->unique(fn (string $phone): string => preg_replace('/\D/', '', $phone) ?? $phone)
+            ->implode("\n");
+    }
+
+    #[Computed]
     public function avgCheck(): ?float
     {
         if ($this->game->actual_revenue === null) {

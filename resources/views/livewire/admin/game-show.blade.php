@@ -144,9 +144,30 @@
 
     @if ($this->registrations->isNotEmpty())
         <flux:card class="space-y-4">
-            <div>
-                <flux:heading size="md">Заявки из Руды ({{ $this->registrations->count() }})</flux:heading>
-                <flux:text size="sm" variant="subtle">Команды, записавшиеся на игру. В участники они попадут после того, как ведущий внесёт итоги в Руде.</flux:text>
+            <div class="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                    <flux:heading size="md">Заявки из Руды ({{ $this->registrations->count() }})</flux:heading>
+                    <flux:text size="sm" variant="subtle">Команды, записавшиеся на игру. В участники они попадут после того, как ведущий внесёт итоги в Руде.</flux:text>
+                </div>
+
+                @if ($this->registrationPhoneList !== '')
+                    <div class="space-y-1" x-data="{ status: '' }">
+                        <flux:button
+                            type="button"
+                            size="sm"
+                            icon="clipboard"
+                            x-on:click="try {
+                                await navigator.clipboard.writeText(@js($this->registrationPhoneList))
+                                status = 'Номера скопированы'
+                            } catch {
+                                status = 'Не удалось скопировать номера'
+                            }"
+                        >
+                            Скопировать все номера
+                        </flux:button>
+                        <p class="text-sm" role="status" x-text="status"></p>
+                    </div>
+                @endif
             </div>
 
             <flux:table>
