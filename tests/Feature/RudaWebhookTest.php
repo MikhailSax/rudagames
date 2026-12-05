@@ -333,7 +333,7 @@ test('game page lists Ruda registrations before the results arrive', function ()
         ->test(GameShow::class, ['game' => $game])
         ->assertSee('Заявки из Руды (4)')
         ->assertSeeInOrder(['Без телефона', 'Скопировать все номера'])
-        ->assertSeeHtml('navigator.clipboard.writeText('.Illuminate\Support\Js::from("89001112233\n+7(000)000-00-00").')')
+        ->assertSeeHtml(">89001112233\n+7(000)000-00-00</textarea>")
         ->assertSee('Тест')
         ->assertSee('+7(000)000-00-00')
         ->assertSee($team->current_name);

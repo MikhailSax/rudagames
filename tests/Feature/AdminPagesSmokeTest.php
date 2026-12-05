@@ -85,5 +85,5 @@ test('every admin page renders for an authenticated user', function () {
     $this->get(route('admin.games.show', $game->id))
         ->assertOk()
         ->assertSeeInOrder(['Тестовая команда', 'Скопировать все номера'])
-        ->assertSee('navigator.clipboard.writeText('.Illuminate\Support\Js::from('79001234567').')', false);
+        ->assertSeeHtml('>79001234567</textarea>');
 });
