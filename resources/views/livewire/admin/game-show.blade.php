@@ -1,3 +1,5 @@
+@use('App\Support\RussianPhone')
+
 <div class="flex flex-col gap-6">
     <div class="flex items-center justify-between">
         <div>
@@ -108,13 +110,14 @@
                             <flux:text size="sm" variant="subtle">{{ $participation->team?->captain_name ?? '—' }}</flux:text>
                         </flux:table.cell>
                         <flux:table.cell>
-                            @if ($participation->team?->phone)
+                            @php($phone = RussianPhone::international($participation->team?->phone))
+                            @if ($phone !== null)
                                 <div class="flex items-center gap-2" x-data="{ copied: false }">
-                                    <span>{{ $participation->team->phone }}</span>
+                                    <span>{{ $phone }}</span>
                                     <button
                                         type="button"
                                         title="Скопировать номер"
-                                        x-on:click="navigator.clipboard.writeText('{{ $participation->team->phone }}'); copied = true; setTimeout(() => copied = false, 1500)"
+                                        x-on:click="navigator.clipboard.writeText(@js($phone)); copied = true; setTimeout(() => copied = false, 1500)"
                                         class="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
                                     >
                                         <flux:icon x-show="!copied" name="clipboard" class="w-4 h-4" />
@@ -168,7 +171,7 @@
                                 <div class="font-medium">{{ $registration->team_name ?? '—' }}</div>
                             </flux:table.cell>
                             <flux:table.cell>{{ $registration->captain_name ?? $registration->registrant_name ?? '—' }}</flux:table.cell>
-                            <flux:table.cell>{{ $registration->captain_phone ?? $registration->registrant_phone ?? '—' }}</flux:table.cell>
+                            <flux:table.cell>{{ $registration->smsPhone() ?? '—' }}</flux:table.cell>
                             <flux:table.cell>
                                 <flux:text size="sm" variant="subtle">{{ $registration->captain_email ?? $registration->registrant_email ?? '—' }}</flux:text>
                             </flux:table.cell>

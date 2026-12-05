@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\RussianPhone;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -20,6 +21,12 @@ class RudaRegistration extends Model
         'captain_phone',
         'captain_email',
     ];
+
+    public function smsPhone(): ?string
+    {
+        return RussianPhone::international($this->captain_phone)
+            ?? RussianPhone::international($this->registrant_phone);
+    }
 
     /** @return BelongsTo<Game, $this> */
     public function game(): BelongsTo

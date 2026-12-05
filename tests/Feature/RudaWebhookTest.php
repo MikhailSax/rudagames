@@ -321,20 +321,24 @@ test('game page lists Ruda registrations before the results arrive', function ()
 
     rudaPost('teamRegistered', rudaRegistration(501, 'Альфа', '89001112233'))->assertNoContent();
     rudaPost('teamRegistered', array_replace(rudaRegistration(502, 'Тест', '79009998877'), [
-        'captainPhone' => '+7(000)000-00-00',
+        'captainPhone' => '+7(902)222-33-44',
     ]))->assertNoContent();
-    rudaPost('teamRegistered', rudaRegistration(503, 'Повторный контакт', '8 (900) 111-22-33'))->assertNoContent();
+    rudaPost('teamRegistered', rudaRegistration(503, 'Повторный контакт', '+7 (900) 111-22-33'))->assertNoContent();
     rudaPost('teamRegistered', rudaRegistration(504, 'Без телефона', null))->assertNoContent();
     rudaPost('teamRegistered', rudaRegistration(505, 'Другая игра', '79001119999', RUDA_DAY_2))->assertNoContent();
+    rudaPost('teamRegistered', array_replace(rudaRegistration(506, 'Телефон заявителя', '9031234567'), [
+        'captainPhone' => '+7(000)000-00-00',
+    ]))->assertNoContent();
+    rudaPost('teamRegistered', rudaRegistration(507, 'Короткий номер', '12345'))->assertNoContent();
 
     $game = Game::where('ruda_event_day_id', RUDA_DAY_1)->first();
 
     Livewire\Livewire::actingAs(User::factory()->create())
         ->test(GameShow::class, ['game' => $game])
-        ->assertSee('Заявки из Руды (4)')
-        ->assertSeeInOrder(['Без телефона', 'Скопировать все номера'])
-        ->assertSeeHtml(">89001112233\n+7(000)000-00-00</textarea>")
-        ->assertSee('Тест')
-        ->assertSee('+7(000)000-00-00')
+        ->assertSee('Заявки из Руды (6)')
+        ->assertSeeInOrder(['Короткий номер', 'Скопировать все номера'])
+        ->assertSeeHtml('>+79001112233,+79022223344,+79031234567</textarea>')
+        ->assertSeeInOrder(['Тест', '+79022223344'])
+        ->assertDontSee('+7(000)000-00-00')
         ->assertSee($team->current_name);
 });

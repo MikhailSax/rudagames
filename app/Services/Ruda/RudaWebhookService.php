@@ -9,6 +9,7 @@ use App\Models\Product;
 use App\Models\RudaRegistration;
 use App\Models\Team;
 use App\Models\TeamNameHistory;
+use App\Support\RussianPhone;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -93,8 +94,8 @@ class RudaWebhookService
                 place: $data['place'] ?? null,
             );
 
-            $phone = $this->normalizePhone($data['captainPhone'] ?? null)
-                ?? $this->normalizePhone($data['registrantPhone'] ?? null);
+            $phone = RussianPhone::digits($data['captainPhone'] ?? null)
+                ?? RussianPhone::digits($data['registrantPhone'] ?? null);
 
             // Команда появляется в CRM сразу при заявке: находим по телефону или создаём.
             // У команды без участий нет статусов, поэтому рассылки её не трогают,
@@ -288,8 +289,8 @@ class RudaWebhookService
         $team = $registration->team;
 
         if (! $team) {
-            $phone = $this->normalizePhone($registration->captain_phone)
-                ?? $this->normalizePhone($registration->registrant_phone);
+            $phone = RussianPhone::digits($registration->captain_phone)
+                ?? RussianPhone::digits($registration->registrant_phone);
 
             if (! $phone) {
                 return null;
@@ -387,23 +388,6 @@ class RudaWebhookService
     {
         return Team::where('phone', $phone)->first()
             ?? Team::where('phone', '8'.substr($phone, 1))->first();
-    }
-
-    /**
-     * Приводит телефон к формату teams.phone (11 цифр, начинается с 7) или null.
-     * Заглушки вроде +7(000)000-00-00 отбрасываем: код после 7 не может начинаться с 0–2.
-     */
-    private function normalizePhone(?string $phone): ?string
-    {
-        $digits = preg_replace('/\D/', '', (string) $phone);
-
-        if (strlen($digits) === 10) {
-            $digits = '7'.$digits;
-        } elseif (strlen($digits) === 11 && $digits[0] === '8') {
-            $digits = '7'.substr($digits, 1);
-        }
-
-        return preg_match('/^7[3-9]\d{9}$/', $digits) ? $digits : null;
     }
 
     private function clean(?string $value): ?string

@@ -31,7 +31,7 @@ function seedAdminFixtures(): array
     ]);
 
     $team = Team::create([
-        'phone' => '79001234567',
+        'phone' => '89001234567',
         'current_name' => 'Тестовая команда',
         'captain_name' => 'Капитан',
         'email' => 'team@example.com',
@@ -85,5 +85,6 @@ test('every admin page renders for an authenticated user', function () {
     $this->get(route('admin.games.show', $game->id))
         ->assertOk()
         ->assertSeeInOrder(['Тестовая команда', 'Скопировать все номера'])
-        ->assertSeeHtml('>79001234567</textarea>');
+        ->assertSeeHtml('<span>+79001234567</span>')
+        ->assertSeeHtml('>+79001234567</textarea>');
 });

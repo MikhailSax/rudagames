@@ -7,6 +7,7 @@ use App\Models\GameCategory;
 use App\Models\GameParticipation;
 use App\Models\Product;
 use App\Models\RudaRegistration;
+use App\Support\RussianPhone;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
@@ -83,15 +84,14 @@ class GameShow extends Component
     public function registrationPhoneList(): string
     {
         return $this->formatPhoneList($this->registrations
-            ->map(fn (RudaRegistration $registration): string => trim((string) $registration->captain_phone)
-                ?: trim((string) $registration->registrant_phone)));
+            ->map(fn (RudaRegistration $registration): ?string => $registration->smsPhone()));
     }
 
     #[Computed]
     public function participationPhoneList(): string
     {
         return $this->formatPhoneList($this->participations
-            ->map(fn (GameParticipation $participation): string => trim((string) $participation->team?->phone)));
+            ->map(fn (GameParticipation $participation): ?string => RussianPhone::international($participation->team?->phone)));
     }
 
     #[Computed]
@@ -185,13 +185,13 @@ class GameShow extends Component
         return $this->redirect(route('admin.games'), navigate: true);
     }
 
-    /** @param Collection<int, string> $phones */
+    /** @param Collection<int, string|null> $phones */
     private function formatPhoneList(Collection $phones): string
     {
         return $phones
             ->filter()
-            ->unique(fn (string $phone): string => preg_replace('/\D/', '', $phone) ?? $phone)
-            ->implode("\n");
+            ->unique()
+            ->implode(',');
     }
 
     private function fillEditForm(): void
