@@ -77,4 +77,22 @@ Route::get('/admin/reports', WeeklyReports::class)
     ->middleware(['auth'])
     ->name('admin.reports');
 
+use App\Livewire\Admin\ExpensesCrud;
+
+Route::get('/admin/expenses', ExpensesCrud::class)
+    ->middleware(['auth'])
+    ->name('admin.expenses');
+
+use App\Livewire\Admin\FinanceAnalytics;
+
+Route::get('/admin/finance', FinanceAnalytics::class)
+    ->middleware(['auth'])
+    ->name('admin.finance');
+
+use App\Livewire\Admin\IncomesCrud;
+
+Route::get('/admin/incomes', IncomesCrud::class)
+    ->middleware(['auth'])
+    ->name('admin.incomes');
+
 require __DIR__.'/settings.php';

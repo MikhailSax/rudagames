@@ -7,9 +7,8 @@ use App\Models\GameCategory;
 use App\Models\GameParticipation;
 use App\Models\Product;
 use App\Models\RudaRegistration;
-use App\Support\RussianPhone;
+use App\Models\Team;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
@@ -36,6 +35,15 @@ class GameShow extends Component
     public string $actual_revenue = '';
 
     public string $actual_expenses = '';
+
+    // --- Добавление команды в игру ---
+    public string $teamSearch = '';
+
+    public ?int $addTeamId = null;
+
+    public string $addPlayersCount = '';
+
+    public string $addRevenue = '';
 
     public function mount(): void
     {
@@ -80,18 +88,25 @@ class GameShow extends Component
             ->get();
     }
 
+    // Доходы сверх билетов (страница «Доходы», категория «по играм»)
     #[Computed]
-    public function registrationPhoneList(): string
+    public function gameIncomes()
     {
-        return $this->formatPhoneList($this->registrations
-            ->map(fn (RudaRegistration $registration): ?string => $registration->smsPhone()));
+        return $this->game->incomes()->with('category')->orderBy('id')->get();
     }
 
+    // Выручка считается сама, если есть билеты из Руды или доходы по игре
     #[Computed]
-    public function participationPhoneList(): string
+    public function revenueItemized(): bool
     {
-        return $this->formatPhoneList($this->participations
-            ->map(fn (GameParticipation $participation): ?string => RussianPhone::international($participation->team?->phone)));
+        return $this->game->hasItemizedRevenue();
+    }
+
+    // Расходы по статьям (страница «Расходы», группа «по играм»)
+    #[Computed]
+    public function gameExpenses()
+    {
+        return $this->game->expenses()->with('category')->orderBy('id')->get();
     }
 
     #[Computed]
@@ -164,18 +179,120 @@ class GameShow extends Component
 
     public function saveFinance(): void
     {
+        // Выручка и расходы, внесённые по статьям, считаются сами — вручную меняем только остальное
+        $expensesItemized = $this->gameExpenses->isNotEmpty();
+        $revenueItemized = $this->revenueItemized;
+
         $this->validate([
-            'actual_revenue' => 'required|numeric|min:0',
-            'actual_expenses' => 'required|numeric|min:0',
+            'actual_revenue' => $revenueItemized ? 'nullable' : 'required|numeric|min:0',
+            'actual_expenses' => $expensesItemized ? 'nullable' : 'required|numeric|min:0',
         ]);
 
-        $this->game->update([
-            'actual_revenue' => $this->actual_revenue,
-            'actual_expenses' => $this->actual_expenses,
-        ]);
+        $this->game->update(array_merge(
+            $revenueItemized ? [] : ['actual_revenue' => $this->actual_revenue],
+            $expensesItemized ? [] : ['actual_expenses' => $this->actual_expenses],
+        ));
 
         $this->game->refresh();
         $this->modal('finance-form')->close();
+    }
+
+    // --- Состав игры: добавить / удалить команду ---
+
+    // Команды для выбора: поиск по названию, капитану или телефону; уже участвующие не показываем
+    #[Computed]
+    public function teamOptions()
+    {
+        $search = mb_strtolower(trim($this->teamSearch));
+        $digits = preg_replace('/\D/', '', $search);
+
+        // Фильтруем в PHP: LIKE в SQLite не умеет без учёта регистра для кириллицы
+        return Team::query()
+            ->whereNotIn('id', $this->participations->pluck('team_id'))
+            ->orderByDesc('last_game_at')
+            ->orderBy('current_name')
+            ->get(['id', 'current_name', 'captain_name', 'phone'])
+            ->when($search !== '', fn ($teams) => $teams->filter(fn (Team $team) => str_contains(mb_strtolower($team->current_name), $search)
+                || str_contains(mb_strtolower((string) $team->captain_name), $search)
+                || ($digits !== '' && str_contains((string) $team->phone, $digits))))
+            ->take(30)
+            ->values();
+    }
+
+    public function openAddTeam(): void
+    {
+        $this->teamSearch = '';
+        $this->addTeamId = null;
+        $this->addPlayersCount = '';
+        $this->addRevenue = '';
+        $this->resetErrorBag();
+        $this->modal('add-team')->show();
+    }
+
+    public function selectTeam(int $teamId): void
+    {
+        $this->addTeamId = $teamId;
+    }
+
+    // Выручка по умолчанию = игроки × цена билета игры
+    public function updatedAddPlayersCount(): void
+    {
+        if ($this->game->cost !== null && is_numeric($this->addPlayersCount)) {
+            $this->addRevenue = (string) ((int) $this->addPlayersCount * (float) $this->game->cost);
+        }
+    }
+
+    public function addTeam(): void
+    {
+        $this->validate([
+            'addTeamId' => 'required|integer|exists:teams,id',
+            'addPlayersCount' => 'required|integer|min:0|max:255',
+            'addRevenue' => 'required|numeric|min:0',
+        ], [], [
+            'addTeamId' => 'команда',
+            'addPlayersCount' => 'игроков',
+            'addRevenue' => 'выручка',
+        ]);
+
+        if (GameParticipation::where('game_id', $this->game->id)->where('team_id', $this->addTeamId)->exists()) {
+            $this->addError('addTeamId', 'Эта команда уже есть в игре.');
+
+            return;
+        }
+
+        $team = Team::findOrFail($this->addTeamId);
+
+        GameParticipation::create([
+            'game_id' => $this->game->id,
+            'team_id' => $team->id,
+            'team_name_at_time' => $team->current_name,
+            'players_count' => (int) $this->addPlayersCount,
+            'revenue' => $this->addRevenue,
+        ]);
+
+        $this->afterRosterChange();
+        $this->modal('add-team')->close();
+    }
+
+    public function removeParticipation(int $participationId): void
+    {
+        GameParticipation::where('game_id', $this->game->id)->whereKey($participationId)->delete();
+
+        $this->afterRosterChange();
+    }
+
+    // Выручка игры считается по билетам — пересчитываем после изменения состава
+    private function afterRosterChange(): void
+    {
+        if ($this->game->hasItemizedRevenue()) {
+            $this->game->syncRevenueFromItems();
+        } else {
+            // Убрали последнюю команду: билетов больше нет, а выручка была посчитана по ним
+            $this->game->update(['actual_revenue' => null]);
+        }
+
+        $this->game->refresh();
+        unset($this->participations, $this->teamOptions, $this->revenueItemized);
     }
 
     public function delete()
@@ -183,15 +300,6 @@ class GameShow extends Component
         $this->game->delete();
 
         return $this->redirect(route('admin.games'), navigate: true);
-    }
-
-    /** @param Collection<int, string|null> $phones */
-    private function formatPhoneList(Collection $phones): string
-    {
-        return $phones
-            ->filter()
-            ->unique()
-            ->implode(',');
     }
 
     private function fillEditForm(): void

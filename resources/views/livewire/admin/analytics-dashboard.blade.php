@@ -1,10 +1,12 @@
-@once
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-@endonce
-
+{{-- Скрипт внутри корневого элемента: Livewire считает корнем компонента первый тег,
+     и если им был <script>, все кнопки и поля страницы оказывались вне компонента --}}
 <div class="flex flex-col gap-6">
+    @once
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+    @endonce
+
     <div class="flex items-center justify-between">
-        <flux:heading size="xl">Аналитика</flux:heading>
+        <flux:heading size="xl">Главная</flux:heading>
         <flux:text variant="subtle">{{ now()->format('d.m.Y') }}</flux:text>
     </div>
 
@@ -118,6 +120,76 @@
             <flux:heading size="lg" class="text-blue-600 dark:text-blue-400">{{ $this->kpis['pending_drafts'] }}</flux:heading>
         </flux:card>
     </div>
+
+    @php $finance = $this->finance; @endphp
+    <flux:card class="space-y-5">
+        <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+            <div>
+                <flux:heading size="md">Доходы и расходы</flux:heading>
+                <flux:text size="sm" variant="subtle">Билеты из Руды, доходы и расходы по категориям за выбранный период</flux:text>
+            </div>
+            <div class="flex flex-wrap items-end gap-2">
+                <flux:input wire:model.live="financeFrom" type="date" label="С" />
+                <flux:input wire:model.live="financeTo" type="date" label="По" />
+                <flux:button size="sm" variant="ghost" wire:click="setFinancePeriod('month')">Этот месяц</flux:button>
+                <flux:button size="sm" variant="ghost" wire:click="setFinancePeriod('prev_month')">Прошлый месяц</flux:button>
+                <flux:button size="sm" variant="ghost" wire:click="setFinancePeriod('quarter')">Квартал</flux:button>
+                <flux:button size="sm" variant="ghost" wire:click="setFinancePeriod('year')">Год</flux:button>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
+            <div>
+                <flux:text size="sm" variant="subtle">Доходы</flux:text>
+                <flux:heading size="xl">{{ number_format($finance['income_total'], 0, ',', ' ') }} ₽</flux:heading>
+            </div>
+            <div>
+                <flux:text size="sm" variant="subtle">Расходы</flux:text>
+                <flux:heading size="xl">{{ number_format($finance['expense_total'], 0, ',', ' ') }} ₽</flux:heading>
+            </div>
+            <div>
+                <flux:text size="sm" variant="subtle">Прибыль</flux:text>
+                <flux:heading size="xl">{{ number_format($finance['profit'], 0, ',', ' ') }} ₽</flux:heading>
+            </div>
+            <div>
+                <flux:text size="sm" variant="subtle">Руде {{ rtrim(rtrim(number_format($finance['royalty_percent'], 2, ',', ''), '0'), ',') }}%, без выездных</flux:text>
+                <flux:heading size="xl" class="text-amber-600 dark:text-amber-400">{{ number_format($finance['royalty'], 0, ',', ' ') }} ₽</flux:heading>
+            </div>
+            <div>
+                <flux:text size="sm" variant="subtle">Итого после отчисления Руде</flux:text>
+                <flux:heading size="xl" class="{{ $finance['profit_after_royalty'] >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400' }}">
+                    {{ number_format($finance['profit_after_royalty'], 0, ',', ' ') }} ₽
+                </flux:heading>
+            </div>
+        </div>
+        <div>
+            <flux:link :href="route('admin.finance')" wire:navigate class="text-sm">Подробно по каждой категории →</flux:link>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 border-t border-zinc-100 dark:border-zinc-800 pt-4">
+            @foreach (['Доходы' => $finance['income_groups'], 'Расходы' => $finance['expense_groups']] as $title => $groups)
+                <div class="space-y-4">
+                    <flux:heading size="sm">{{ $title }}</flux:heading>
+                    @foreach ($groups as $group)
+                        <div class="space-y-1">
+                            <div class="flex items-center justify-between gap-2">
+                                <flux:text class="font-medium">{{ $group['label'] }}</flux:text>
+                                <flux:text class="font-medium">{{ number_format($group['total'], 0, ',', ' ') }} ₽</flux:text>
+                            </div>
+                            @forelse ($group['rows'] as $row)
+                                <div class="flex items-center justify-between gap-2 pl-4">
+                                    <flux:text size="sm" variant="subtle">{{ $row['name'] }}</flux:text>
+                                    <flux:text size="sm" variant="subtle">{{ number_format($row['amount'], 0, ',', ' ') }} ₽</flux:text>
+                                </div>
+                            @empty
+                                <flux:text size="sm" variant="subtle" class="pl-4">нет за период</flux:text>
+                            @endforelse
+                        </div>
+                    @endforeach
+                </div>
+            @endforeach
+        </div>
+    </flux:card>
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <flux:card>

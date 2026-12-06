@@ -10,8 +10,12 @@
                 <flux:sidebar.collapse class="lg:hidden" />
             </flux:sidebar.header>
 
-            <flux:sidebar.item icon="chart-bar" :href="route('admin.analytics')" :current="request()->routeIs('admin.analytics')" wire:navigate>
-                {{ __('Аналитика') }}
+            <flux:sidebar.item icon="home" :href="route('admin.analytics')" :current="request()->routeIs('admin.analytics')" wire:navigate>
+                {{ __('Главная') }}
+            </flux:sidebar.item>
+
+            <flux:sidebar.item icon="chart-bar" :href="route('admin.finance')" :current="request()->routeIs('admin.finance')" wire:navigate>
+                {{ __('Финансовая аналитика') }}
             </flux:sidebar.item>
 
             <flux:sidebar.item icon="document-chart-bar" :href="route('admin.reports')" :current="request()->routeIs('admin.reports')" wire:navigate>
@@ -35,6 +39,14 @@
 
             <flux:sidebar.item icon="calendar" :href="route('admin.games')" :current="request()->routeIs('admin.games')" wire:navigate>
                 {{ __('Игры') }}
+            </flux:sidebar.item>
+
+            <flux:sidebar.item icon="arrow-trending-up" :href="route('admin.incomes')" :current="request()->routeIs('admin.incomes')" wire:navigate>
+                {{ __('Доходы') }}
+            </flux:sidebar.item>
+
+            <flux:sidebar.item icon="banknotes" :href="route('admin.expenses')" :current="request()->routeIs('admin.expenses')" wire:navigate>
+                {{ __('Расходы') }}
             </flux:sidebar.item>
 
             <flux:sidebar.item icon="user-group" :href="route('admin.players')" :current="request()->routeIs('admin.players')" wire:navigate>
