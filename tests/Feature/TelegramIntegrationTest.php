@@ -1,7 +1,8 @@
 <?php
 
 use App\Livewire\Admin\BulkOutreach;
-use App\Models\Communication;
+use App\Models\ClientMessage;
+use App\Models\Participant;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\Messenger\TelegramMessengerSender;
@@ -160,26 +161,32 @@ test('TelegramMessengerSender returns false when Telegram responds with an error
 
 // --- BulkOutreach messenger channel ---
 
-test('bulk outreach messenger channel skips teams without Telegram and sends to linked ones', function () {
-    Http::fake(['api.telegram.org/*' => Http::response(['ok' => true])]);
-    config(['services.telegram.bot_token' => 'test-token']);
-
-    $linked = Team::create([
-        'phone' => '79001110010',
-        'current_name' => 'Привязана',
-        'telegram_chat_id' => '111222',
+test('a bulk campaign keeps the selected teams across pages and sends separately to a shared captain', function () {
+    Http::fake(['api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]])]);
+    config([
+        'services.participant_oauth.telegram.client_id' => '123456',
+        'services.participant_notifications.telegram.bot_token' => '123456:example',
     ]);
-    $unlinked = Team::create(['phone' => '79001110011', 'current_name' => 'Не привязана']);
+    $participant = Participant::create(['provider' => 'telegram', 'provider_subject' => 'bulk', 'messenger_id' => '111222']);
+    $participant->forceFill(['notification_status' => Participant::ENABLED, 'marketing_consent_at' => now()])->save();
+    $participant->teams()->create(['current_name' => 'Альфа']);
+    $participant->teams()->create(['current_name' => 'Ястреб']);
+    $excluded = $participant->teams()->create(['current_name' => 'Эхо']);
+    $serviceOnly = Participant::create(['provider' => 'telegram', 'provider_subject' => 'no-marketing', 'messenger_id' => '999']);
+    $serviceOnly->forceFill(['notification_status' => Participant::ENABLED])->save();
+    $serviceOnly->teams()->create(['current_name' => 'Бета']);
+    foreach (range(1, 24) as $index) {
+        Team::create(['current_name' => 'Запасная команда '.$index]);
+    }
 
-    $user = User::factory()->create();
+    Livewire::actingAs(User::factory()->create())->test(BulkOutreach::class)
+        ->assertSee('Клиент не подписан на рассылку')
+        ->call('selectAll')->call('setPage', 2)->call('toggle', $excluded->id)
+        ->set('messageText', 'Привет, {team}!')->call('send')->call('send')
+        ->assertHasNoErrors()->assertSet('queuedCount', 2);
 
-    Livewire::actingAs($user)
-        ->test(BulkOutreach::class)
-        ->set('channel', 'messenger')
-        ->set('messageText', 'Привет, {name}!')
-        ->call('send')
-        ->assertHasNoErrors();
-
-    expect(Communication::where('team_id', $linked->id)->where('status', Communication::STATUS_SENT)->exists())->toBeTrue();
-    expect(Communication::where('team_id', $unlinked->id)->exists())->toBeFalse();
+    $this->artisan('clients:deliver')->assertSuccessful();
+    $this->artisan('clients:deliver')->assertSuccessful();
+    expect(ClientMessage::where('status', 'sent')->pluck('body')->sort()->values()->all())->toBe(['Привет, Альфа!', 'Привет, Ястреб!']);
+    Http::assertSentCount(2);
 });

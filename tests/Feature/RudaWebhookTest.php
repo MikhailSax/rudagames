@@ -6,13 +6,16 @@ use App\Models\Communication;
 use App\Models\Game;
 use App\Models\GameCategory;
 use App\Models\GameParticipation;
+use App\Models\Participant;
 use App\Models\Product;
 use App\Models\RudaRegistration;
 use App\Models\RudaWebhookCall;
 use App\Models\Team;
 use App\Models\TeamNameHistory;
 use App\Models\User;
+use App\Models\Venue;
 use App\Services\Marketing\SendCommunicationService;
+use Illuminate\Support\Facades\DB;
 
 const RUDA_SECRET = 'test-secret';
 const RUDA_DAY_1 = '11111111-1111-1111-1111-111111111111';
@@ -139,6 +142,31 @@ test('eventCreated updates changed days and removes days dropped from the series
     expect((float) $game->cost)->toBe(600.0);
 });
 
+test('a venue update matches the directory exactly and clears a stale link', function () {
+    $venue = Venue::create(['name' => 'Бар «Рудник»', 'address' => 'Старый адрес']);
+    $day = array_replace(rudaDay(RUDA_DAY_1, '2026-10-10 19:00'), ['place' => '  Бар «Рудник»  ']);
+    $payload = ['id' => RUDA_RECORD, 'name' => 'Классическая #120', 'eventDays' => [$day]];
+
+    rudaPost('eventCreated', $payload)->assertNoContent();
+    $game = Game::sole();
+    expect($game->venue_id)->toBe($venue->id);
+
+    unset($payload['eventDays'][0]['place']);
+    rudaPost('eventCreated', $payload)->assertNoContent();
+    expect($game->refresh()->venue_id)->toBe($venue->id);
+
+    $payload['eventDays'][0]['place'] = 'Новый бар';
+    rudaPost('eventCreated', $payload)->assertNoContent();
+    expect($game->refresh()->venue_id)->toBeNull()
+        ->and($game->venueName())->toBe('Новый бар');
+
+    Venue::create(['name' => 'Бар «Рудник»', 'address' => 'Другой адрес']);
+    $payload['eventDays'][0]['place'] = $venue->name;
+    rudaPost('eventCreated', $payload)->assertNoContent();
+    expect($game->refresh()->venue_id)->toBeNull()
+        ->and($game->venueName())->toBe($venue->name);
+});
+
 test('eventCreated keeps a dropped day if it already has participations', function () {
     rudaPost('eventCreated', [
         'id' => RUDA_RECORD, 'name' => 'Классическая #120', 'currency' => 'RUB',
@@ -155,6 +183,30 @@ test('eventCreated keeps a dropped day if it already has participations', functi
     ])->assertNoContent();
 
     expect(Game::count())->toBe(1);
+});
+
+test('a removed Ruda game with a website registration is cancelled and retained when updated', function () {
+    $day = rudaDay(RUDA_DAY_1, '2026-12-10 19:00');
+    $payload = ['id' => RUDA_RECORD, 'name' => 'Классическая #120', 'eventDays' => [$day]];
+
+    rudaPost('eventCreated', $payload)->assertNoContent();
+    $game = Game::sole();
+    $participant = Participant::create(['provider' => 'telegram', 'provider_subject' => 'test-captain']);
+    $registration = $game->websiteRegistrations()->create([
+        'participant_id' => $participant->id,
+        'team_name' => 'Комета',
+        'players_count' => 6,
+        'captain_name' => 'Капитан',
+        'captain_phone' => '79011234567',
+    ]);
+
+    rudaPost('eventCreated', array_replace($payload, ['eventDays' => []]))->assertNoContent();
+    expect($game->refresh()->cancelled_at)->not->toBeNull()
+        ->and($game->cancellation_reason)->toBe('ruda');
+    $this->assertDatabaseHas('game_registrations', ['id' => $registration->id]);
+
+    rudaPost('eventCreated', $payload)->assertNoContent();
+    expect($game->refresh()->cancellation_reason)->toBe('ruda');
 });
 
 test('eventCreated links to a game previously imported from Excel instead of duplicating', function () {
@@ -270,7 +322,7 @@ test('statisticsSubmitted falls back to an unambiguous team name when there is n
     $renamed = Team::create(['phone' => '79001112244', 'current_name' => 'Новое имя']);
     TeamNameHistory::create(['team_id' => $renamed->id, 'name' => 'Шляпа Кунг Лао', 'used_at' => '2026-01-01 19:00:00']);
     Team::create(['phone' => '79001112255', 'current_name' => 'No name']);
-    Team::create(['phone' => '79001112266', 'current_name' => 'No name']);
+    DB::table('teams')->insert(['phone' => '79001112266', 'current_name' => 'No name']);
 
     rudaPost('statisticsSubmitted', rudaStatistics([
         ['teamId' => 209026, 'name' => 'Вафли', 'declaredPlayerCount' => 5, 'actualPlayerCount' => 5, 'points' => '40', 'revenue' => 2500],
@@ -284,6 +336,8 @@ test('statisticsSubmitted falls back to an unambiguous team name when there is n
 
     // Два «No name» — неоднозначно, не угадываем: заводим отдельную команду по ID Руды
     expect(Team::where('ruda_team_id', 139002)->first()->phone)->toBeNull();
+    expect(Team::where('ruda_team_id', 139002)->first()->current_name)->toBe('No name (Руда №139002)');
+    expect(GameParticipation::where('team_name_at_time', 'No name')->count())->toBe(1);
     expect(RudaWebhookCall::first()->result['teams_created'])->toBe(1);
 });
 

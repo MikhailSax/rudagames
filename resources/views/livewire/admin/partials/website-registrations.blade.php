@@ -1,0 +1,88 @@
+@use('App\Models\GameRegistration')
+@use('App\Models\RegistrationDelivery')
+@use('App\Support\RussianPhone')
+
+<flux:card class="space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+        <flux:heading size="md">Заявки с сайта ({{ $this->websiteRegistrations->count() }})</flux:heading>
+        <flux:text>Игроков в действующих заявках: {{ $this->websitePlayersCount }}</flux:text>
+    </div>
+
+    <flux:error name="websiteRegistration" />
+
+    @if ($this->websiteRegistrations->isEmpty())
+        <flux:text variant="subtle">Заявок с сайта пока нет.</flux:text>
+    @else
+        <flux:table>
+            <flux:table.columns>
+                <flux:table.column>Команда</flux:table.column>
+                <flux:table.column>Игроков</flux:table.column>
+                <flux:table.column>Контакт по заявке</flux:table.column>
+                <flux:table.column>Вход и доставка</flux:table.column>
+                <flux:table.column>Время записи</flux:table.column>
+                <flux:table.column>Комментарий</flux:table.column>
+                <flux:table.column><span class="sr-only">Действия</span></flux:table.column>
+            </flux:table.columns>
+            <flux:table.rows>
+                @foreach ($this->websiteRegistrations as $registration)
+                    <flux:table.row wire:key="website-registration-{{ $registration->id }}">
+                        <flux:table.cell>{{ $registration->team_name }}</flux:table.cell>
+                        <flux:table.cell>{{ $registration->players_count }}</flux:table.cell>
+                        <flux:table.cell>
+                            {{ $registration->captain_name }}
+                            <a class="block hover:underline" href="tel:{{ RussianPhone::international($registration->captain_phone) }}">{{ RussianPhone::international($registration->captain_phone) }}</a>
+                            @if ($captain = $registration->team?->captainParticipant)
+                                <flux:text size="sm" variant="subtle">Капитан: {{ $captain->name ?: 'Участник №'.$captain->id }}</flux:text>
+                            @endif
+                        </flux:table.cell>
+                        <flux:table.cell>
+                            {{ $registration->participant->provider->label() }}
+                            <flux:text size="sm" variant="subtle">
+                                @if ($registration->cancelled_at)
+                                    Заявка отменена
+                                @elseif ($game->cancelled_at)
+                                    Игра отменена
+                                @else
+                                    {{ $registration->participant->notificationLabel() }}
+                                @endif
+                            </flux:text>
+                            @foreach ($registration->deliveries as $delivery)
+                                <flux:text size="sm" variant="subtle">
+                                    {{ $delivery->type === RegistrationDelivery::CONFIRMATION ? 'Подтверждение' : 'Напоминание · '.str($delivery->event_key)->afterLast(':') }}
+                                    · {{ $delivery->statusLabel() }}
+                                    · {{ ($delivery->recipient ?? $registration->participant)->name ?: 'Участник №'.($delivery->recipient_id ?? $registration->participant_id) }}
+                                    @if ($delivery->last_error && in_array($delivery->status, ['unknown', 'failed', 'pending'], true))
+                                        <span class="block">{{ $delivery->last_error }}</span>
+                                    @endif
+                                </flux:text>
+                            @endforeach
+                        </flux:table.cell>
+                        <flux:table.cell>{{ $registration->created_at?->copy()->setTimezone(config('games.timezone'))->format('d.m.Y H:i') }}</flux:table.cell>
+                        <flux:table.cell>
+                            <p class="min-w-32 max-w-xs whitespace-pre-wrap wrap-anywhere">{{ $registration->comment ?? '—' }}</p>
+                        </flux:table.cell>
+                        <flux:table.cell>
+                            <div class="flex justify-end gap-2">
+                                <flux:button size="sm" variant="ghost" wire:click="editWebsiteRegistration({{ $registration->id }})">Число игроков</flux:button>
+                                @if ($registration->cancelled_at && $game->isOpenForRegistration())
+                                    <flux:button size="sm" variant="ghost" wire:click="setWebsiteRegistrationCancelled({{ $registration->id }}, false)">Восстановить</flux:button>
+                                @elseif (! $registration->cancelled_at && ! $game->cancelled_at)
+                                    <flux:button size="sm" variant="ghost" wire:click="setWebsiteRegistrationCancelled({{ $registration->id }}, true)"
+                                        wire:confirm="Отменить заявку команды «{{ $registration->team_name }}»?">Отменить</flux:button>
+                                @endif
+                            </div>
+                        </flux:table.cell>
+                    </flux:table.row>
+                @endforeach
+            </flux:table.rows>
+        </flux:table>
+    @endif
+</flux:card>
+
+<flux:modal name="edit-website-registration" class="w-full max-w-md">
+    <form wire:submit="saveWebsiteRegistration" class="space-y-4">
+        <flux:heading size="lg">Количество игроков</flux:heading>
+        <flux:input wire:model="websiteRegistrationPlayers" label="Число игроков, включая капитана" type="number" min="1" :max="GameRegistration::MAX_PLAYERS" step="1" required />
+        <flux:button type="submit" variant="primary">Сохранить</flux:button>
+    </form>
+</flux:modal>

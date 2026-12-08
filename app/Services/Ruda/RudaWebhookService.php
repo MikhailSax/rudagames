@@ -9,6 +9,8 @@ use App\Models\Product;
 use App\Models\RudaRegistration;
 use App\Models\Team;
 use App\Models\TeamNameHistory;
+use App\Models\Venue;
+use App\Services\ClientCommunications\AttendanceReport;
 use App\Support\RussianPhone;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
@@ -58,21 +60,17 @@ class RudaWebhookService
                 $result[$game->wasRecentlyCreated ? 'games_created' : 'games_updated']++;
             }
 
-            // Игровой день убрали из серии: удаляем игру, только если по ней ещё нет участий
+            // Игровой день убрали из серии. Сохраняем игры с заявками сайта или итогами.
             $removed = Game::where('ruda_event_record_id', $recordId)
                 ->whereNotIn('ruda_event_day_id', $dayIds)
-                ->withCount('participations')
                 ->get();
 
             foreach ($removed as $game) {
-                if ($game->participations_count > 0) {
+                if ($game->removeFromSchedule(removedFromRuda: true)) {
+                    $result['games_deleted']++;
+                } else {
                     $result['games_kept'][] = $game->id;
-
-                    continue;
                 }
-
-                $game->delete();
-                $result['games_deleted']++;
             }
 
             return $result;
@@ -111,12 +109,12 @@ class RudaWebhookService
             }
 
             if (! $team && $phone) {
-                $team = Team::create([
+                $team = new Team([
                     'phone' => $phone,
-                    'current_name' => $this->clean($data['teamName'] ?? null) ?? 'Без названия',
                     'captain_name' => $this->clean($data['captainName'] ?? null) ?? $this->clean($data['registrantName'] ?? null),
                     'email' => $this->clean($data['captainEmail'] ?? null) ?? $this->clean($data['registrantEmail'] ?? null),
                 ]);
+                $team->saveImportedName($this->clean($data['teamName'] ?? null) ?? 'Без названия', 'Руда, заявка '.(int) $data['playApplicationId']);
                 $teamCreated = true;
             }
 
@@ -163,12 +161,18 @@ class RudaWebhookService
             );
 
             $result = ['game_id' => $game->id, 'participations' => 0, 'teams_created' => 0, 'unmatched' => []];
+            $reported = [];
 
             foreach ($data['teams'] ?? [] as $row) {
                 $teamName = $this->clean($row['name'] ?? null) ?? 'Без названия';
                 $rudaTeamId = isset($row['teamId']) ? (int) $row['teamId'] : null;
 
                 $team = $this->resolveTeam($game, $teamName, $rudaTeamId, $result);
+                if ($team === null && $rudaTeamId === null) {
+                    $candidates = $game->websiteRegistrations()->with('team')->whereNull('cancelled_at')->whereNotNull('team_id')->get()
+                        ->filter(fn ($registration) => mb_strtolower($registration->team_name) === mb_strtolower($teamName));
+                    $team = $candidates->count() === 1 ? $candidates->first()->team : null;
+                }
 
                 if (! $team) {
                     $result['unmatched'][] = $teamName;
@@ -178,7 +182,7 @@ class RudaWebhookService
 
                 $this->trackTeamName($team, $teamName, $game->played_at);
 
-                GameParticipation::updateOrCreate(
+                $participation = GameParticipation::updateOrCreate(
                     ['game_id' => $game->id, 'team_id' => $team->id],
                     [
                         'team_name_at_time' => $teamName,
@@ -186,8 +190,17 @@ class RudaWebhookService
                         'revenue' => (float) ($row['revenue'] ?? 0),
                     ],
                 );
+                if (isset($row['actualPlayerCount']) && is_numeric($row['actualPlayerCount'])) {
+                    if ($participation->players_count > 0 && $participation->wasChanged('players_count')
+                        && (int) ($participation->getPrevious()['players_count'] ?? 0) === 0) {
+                        $participation->forceFill(['report_confirmed_at' => null])->save();
+                    }
+                    $reported[] = $participation->id;
+                }
                 $result['participations']++;
             }
+
+            app(AttendanceReport::class)->confirm($game, $reported);
 
             // Выручка игры = билеты из итогов + доп. доходы по игре
             $game->syncRevenueFromItems();
@@ -239,6 +252,7 @@ class RudaWebhookService
         }
         if ($place !== null) {
             $game->venue = $this->clean($place);
+            $game->venueRecord()->associate(Venue::matchName($game->venue));
         }
         if ($cost !== null) {
             $game->cost = (float) $cost;
@@ -281,14 +295,18 @@ class RudaWebhookService
             return $team;
         }
 
-        $registration = RudaRegistration::where('ruda_event_day_id', $game->ruda_event_day_id)
+        $registrations = RudaRegistration::where('ruda_event_day_id', $game->ruda_event_day_id)
             ->get()
-            ->first(fn (RudaRegistration $r) => $r->team_name !== null
-                && mb_strtolower($r->team_name) === mb_strtolower($teamName));
+            ->filter(fn (RudaRegistration $r) => $r->team_name !== null
+                && Team::nameKey($r->team_name) === Team::nameKey($teamName));
+        $registration = $registrations->count() === 1 ? $registrations->first() : null;
 
         if (! $registration) {
-            $team = $this->findTeamByName($teamName);
+            $team = $registrations->isEmpty() ? $this->findTeamByName($teamName) : null;
 
+            if ($team && $rudaTeamId && $team->ruda_team_id && (int) $team->ruda_team_id !== $rudaTeamId) {
+                $team = null;
+            }
             if ($team && $rudaTeamId && ! $team->ruda_team_id && ! Team::where('ruda_team_id', $rudaTeamId)->exists()) {
                 $team->update(['ruda_team_id' => $rudaTeamId]);
             }
@@ -296,7 +314,8 @@ class RudaWebhookService
             // Команда-новичок без заявки: создаём без телефона, по ID Руды.
             // Без ID Руды не создаём — иначе каждая такая игра плодила бы дубли.
             if (! $team && $rudaTeamId) {
-                $team = Team::create(['current_name' => $teamName, 'ruda_team_id' => $rudaTeamId]);
+                $team = new Team(['ruda_team_id' => $rudaTeamId]);
+                $team->saveImportedName($teamName, 'Руда №'.$rudaTeamId);
                 $result['teams_created']++;
             }
 
@@ -316,10 +335,9 @@ class RudaWebhookService
             $team = $this->findTeamByPhone($phone) ?? new Team(['phone' => $phone]);
 
             if (! $team->exists) {
-                $team->current_name = $teamName;
                 $team->captain_name = $registration->captain_name ?? $registration->registrant_name;
                 $team->email = $registration->captain_email ?? $registration->registrant_email;
-                $team->save();
+                $team->saveImportedName($teamName, 'Руда, заявка '.$registration->play_application_id);
                 $result['teams_created']++;
             }
 
@@ -342,10 +360,10 @@ class RudaWebhookService
     private function findTeamByName(string $teamName, bool $withoutPhoneOnly = false): ?Team
     {
         $needle = mb_strtolower($teamName);
-        $teams = fn () => Team::query()->when($withoutPhoneOnly, fn ($q) => $q->whereNull('phone'));
+        $teams = fn () => Team::query()->whereNull('captain_participant_id')->when($withoutPhoneOnly, fn ($q) => $q->whereNull('phone'));
 
         $ids = $teams()->where('current_name', $teamName)->pluck('id')
-            ->merge($withoutPhoneOnly ? [] : TeamNameHistory::where('name', $teamName)->pluck('team_id'))
+            ->merge($withoutPhoneOnly ? [] : TeamNameHistory::where('name', $teamName)->whereIn('team_id', $teams()->select('id'))->pluck('team_id'))
             ->unique()
             ->values();
 
@@ -369,8 +387,8 @@ class RudaWebhookService
             'used_at' => $playedAt,
         ]);
 
-        if ($team->current_name !== $teamName && $playedAt >= ($team->last_game_at ?? $playedAt)) {
-            $team->update(['current_name' => $teamName]);
+        if ($team->captain_participant_id === null && $team->current_name !== $teamName && $playedAt >= ($team->last_game_at ?? $playedAt)) {
+            $team->saveImportedName($teamName, 'Руда');
         }
     }
 

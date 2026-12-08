@@ -1,11 +1,27 @@
 <div class="flex flex-col gap-4">
     <div class="flex items-center justify-between">
         <flux:heading size="xl">Игры</flux:heading>
-        <flux:button wire:click="create" variant="primary" icon="plus">
-            Добавить игру
-        </flux:button>
+        @unless ($showCurrentRegistration)
+            <flux:button wire:click="create" variant="primary" icon="plus">
+                Добавить игру
+            </flux:button>
+        @endunless
     </div>
 
+    <nav aria-label="Разделы игр" class="flex flex-wrap gap-2">
+        <flux:button as="a" :href="route('admin.games')" :variant="$showCurrentRegistration ? 'ghost' : 'filled'"
+            :aria-current="$showCurrentRegistration ? null : 'page'" size="sm">
+            Все игры
+        </flux:button>
+        <flux:button as="a" :href="route('admin.games', ['tab' => 'registration'])" :variant="$showCurrentRegistration ? 'filled' : 'ghost'"
+            :aria-current="$showCurrentRegistration ? 'page' : null" size="sm">
+            Текущая регистрация
+        </flux:button>
+    </nav>
+
+    @if ($showCurrentRegistration)
+        <livewire:admin.current-registration />
+    @else
     <div class="flex flex-col sm:flex-row gap-3">
         <flux:input
             wire:model.live.debounce.400ms="search"
@@ -43,8 +59,8 @@
                         <a href="{{ route('admin.games.show', $game->id) }}" wire:navigate class="font-medium hover:underline">
                             {{ $game->name }}
                         </a>
-                        @if ($game->venue)
-                            <flux:text size="sm" variant="subtle">{{ $game->venue }}</flux:text>
+                        @if ($game->venueName())
+                            <flux:text size="sm" variant="subtle">{{ $game->venueName() }}</flux:text>
                         @endif
                     </flux:table.cell>
                     <flux:table.cell>
@@ -53,7 +69,9 @@
                     </flux:table.cell>
                     <flux:table.cell>
                         {{ $game->played_at->format('d.m.Y H:i') }}
-                        @if ($game->played_at->isFuture())
+                        @if ($game->cancelled_at !== null)
+                            <flux:badge color="zinc" size="sm">отменена</flux:badge>
+                        @elseif ($game->isUpcoming())
                             <flux:badge color="blue" size="sm">скоро</flux:badge>
                         @endif
                     </flux:table.cell>
@@ -100,9 +118,9 @@
                                 size="sm"
                                 variant="ghost"
                                 wire:click="delete({{ $game->id }})"
-                                wire:confirm="Удалить игру «{{ $game->name }}»? Это также удалит все связанные регистрации команд."
+                                wire:confirm="{{ $game->website_registrations_count > 0 ? 'Отменить игру «'.$game->name.'»?' : 'Удалить игру «'.$game->name.'»? Связанные заявки из Руды будут удалены.' }}"
                             >
-                                Удалить
+                                {{ $game->website_registrations_count > 0 ? 'Отменить' : 'Удалить' }}
                             </flux:button>
                         </div>
                     </flux:table.cell>
@@ -143,7 +161,7 @@
                 <flux:input wire:model="name" label="Название игры" class="sm:col-span-2" />
 
                 <flux:input wire:model="played_at" label="Дата и время" type="datetime-local" />
-                <flux:input wire:model="venue" label="Площадка" />
+                @include('livewire.admin.partials.venue-select', ['venueRequired' => $editingId === null, 'venueFallback' => $legacyVenue])
 
                 <flux:input wire:model="cost" label="Стоимость участия, ₽" type="number" step="0.01" />
             </div>
@@ -187,4 +205,5 @@
             </div>
         </div>
     </flux:modal>
+    @endif
 </div>

@@ -5,12 +5,24 @@ namespace App\Livewire\Admin;
 use App\Models\Game;
 use App\Models\GameCategory;
 use App\Models\GameParticipation;
+use App\Models\GameRegistration;
+use App\Models\MessageScenario;
 use App\Models\Product;
 use App\Models\RudaRegistration;
 use App\Models\Team;
+use App\Models\Venue;
+use App\Services\ClientCommunications\AfterGameMessages;
+use App\Services\ClientCommunications\AttendanceReport;
+use App\Services\ClientCommunications\ClientOutbox;
+use App\Services\PlayedGames;
+use App\Support\RussianPhone;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 #[Layout('layouts.app')]
@@ -27,7 +39,7 @@ class GameShow extends Component
 
     public string $played_at = '';
 
-    public string $venue = '';
+    public ?int $venue_id = null;
 
     public string $cost = '';
 
@@ -45,9 +57,16 @@ class GameShow extends Component
 
     public string $addRevenue = '';
 
+    #[Locked]
+    public ?int $editingWebsiteRegistrationId = null;
+
+    public string $websiteRegistrationPlayers = '';
+
+    public ?string $attendanceStatus = null;
+
     public function mount(): void
     {
-        $this->game->load(['product', 'category']);
+        $this->game->load(['product', 'category', 'venueRecord']);
         $this->fillEditForm();
         $this->fillFinanceForm();
     }
@@ -56,6 +75,13 @@ class GameShow extends Component
     public function products()
     {
         return Product::orderBy('name')->get();
+    }
+
+    /** @return EloquentCollection<int, Venue> */
+    #[Computed]
+    public function venues(): EloquentCollection
+    {
+        return Venue::orderBy('name')->orderBy('id')->get();
     }
 
     #[Computed]
@@ -77,8 +103,143 @@ class GameShow extends Component
             ->get();
     }
 
-    // Заявки из вебхука Руды teamRegistered — до итогов игры это единственный
-    // список записавшихся команд (участия появляются только после statisticsSubmitted)
+    #[Computed]
+    public function reportRows()
+    {
+        return $this->game->participations()->whereNotNull('report_confirmed_at')
+            ->with(['team.captainParticipant', 'websiteRegistration.participant'])->orderBy('team_name_at_time')->get();
+    }
+
+    #[Computed]
+    public function afterGameScenarios()
+    {
+        return MessageScenario::query()->where('event', MessageScenario::AFTER_GAME)->where('enabled', true)
+            ->when(! app(PlayedGames::class)->covers($this->game),
+                fn ($query) => $query->where(fn ($scenario) => $scenario->whereNull('default_key')
+                    ->orWhere('default_key', '!=', MessageScenario::FEEDBACK_DEFAULT)))
+            ->orderBy('id')->get()->filter(fn (MessageScenario $scenario) => $scenario->scheduledAt($this->game)?->lte(now('UTC')));
+    }
+
+    public function confirmAttendance(AttendanceReport $reports): void
+    {
+        abort_if($this->game->isUpcoming() || $this->game->cancelled_at !== null, 422);
+        $reports->confirm($this->game, $this->game->participations()->pluck('id')->all());
+        $this->game->refresh();
+        $this->attendanceStatus = 'Отчёт подтверждён.';
+        unset($this->reportRows, $this->afterGameScenarios);
+    }
+
+    public function matchReportRow(int $rowId, string $registrationId, AttendanceReport $reports): void
+    {
+        abort_unless($registrationId === '' || ctype_digit($registrationId), 422);
+        $reports->match($this->game, $rowId, $registrationId === '' ? null : (int) $registrationId);
+        $this->resetErrorBag('report_match');
+        unset($this->reportRows);
+    }
+
+    public function reportRecipientStatus(GameParticipation $row): string
+    {
+        if ($row->players_count === 0) {
+            return 'Подтверждённая неявка';
+        }
+
+        $recipients = app(AfterGameMessages::class)->recipients($this->game, $row);
+        $outbox = app(ClientOutbox::class);
+        if (! app(PlayedGames::class)->covers($this->game)) {
+            $recipient = $recipients->first();
+
+            return $recipient === null ? 'Нужно сопоставить с заявкой'
+                : ($outbox->problem($recipient, 'after_game') ?? 'Капитан доступен для отправки');
+        }
+        if ($recipients->isEmpty()) {
+            return 'Нет получателей для отправки';
+        }
+        $available = $recipients->filter(fn ($recipient) => $outbox->problem($recipient, 'after_game') === null)->count();
+
+        return 'Доступно для отправки: '.$available.' из '.$recipients->count();
+    }
+
+    public function queueAfterGame(int $scenarioId, AfterGameMessages $messages): void
+    {
+        $this->game->refresh();
+        $scenario = MessageScenario::query()->where('event', MessageScenario::AFTER_GAME)->where('enabled', true)->findOrFail($scenarioId);
+        $queued = $messages->queue($this->game, $scenario, manual: true);
+        $this->attendanceStatus = $queued > 0 ? 'Сообщений в очереди: '.$queued : 'Нет получателей для отправки по этому сценарию.';
+    }
+
+    /** @return EloquentCollection<int, GameRegistration> */
+    #[Computed]
+    public function websiteRegistrations(): EloquentCollection
+    {
+        return $this->game->websiteRegistrations()->with(['participant', 'team.captainParticipant', 'deliveries.recipient'])->oldest('id')->get();
+    }
+
+    #[Computed]
+    public function websitePlayersCount(): int
+    {
+        return $this->game->cancelled_at === null
+            ? $this->websiteRegistrations()->whereNull('cancelled_at')->sum('players_count')
+            : 0;
+    }
+
+    public function editWebsiteRegistration(int $registrationId): void
+    {
+        $registration = $this->game->websiteRegistrations()->findOrFail($registrationId);
+        $this->editingWebsiteRegistrationId = $registration->id;
+        $this->websiteRegistrationPlayers = (string) $registration->players_count;
+        $this->resetErrorBag();
+        $this->modal('edit-website-registration')->show();
+    }
+
+    public function saveWebsiteRegistration(): void
+    {
+        $this->validate([
+            'websiteRegistrationPlayers' => 'required|integer|min:1|max:'.GameRegistration::MAX_PLAYERS,
+        ], ['websiteRegistrationPlayers.*' => 'Укажите целое число игроков от 1 до '.GameRegistration::MAX_PLAYERS.'.']);
+
+        $this->game->websiteRegistrations()->whereKey($this->editingWebsiteRegistrationId)
+            ->update(['players_count' => (int) $this->websiteRegistrationPlayers]);
+
+        unset($this->websiteRegistrations, $this->websitePlayersCount);
+        $this->modal('edit-website-registration')->close();
+    }
+
+    public function setWebsiteRegistrationCancelled(int $registrationId, bool $cancelled): void
+    {
+        $this->resetErrorBag('websiteRegistration');
+
+        $error = DB::transaction(function () use ($registrationId, $cancelled): ?string {
+            $game = Game::query()->lockForUpdate()->findOrFail($this->game->id);
+            if (! $cancelled && ! $game->isOpenForRegistration()) {
+                return 'Восстановить заявку можно до начала игры, если игра не отменена.';
+            }
+
+            $registration = $game->websiteRegistrations()->lockForUpdate()->findOrFail($registrationId);
+            if (! $cancelled && $registration->team_id !== null && $game->activeWebsiteRegistrations()
+                ->where('team_id', $registration->team_id)->whereKeyNot($registrationId)->lockForUpdate()->first() !== null) {
+                return 'У команды уже есть другая действующая заявка на эту игру.';
+            }
+            $registration->forceFill(['cancelled_at' => $cancelled ? now() : null])->save();
+
+            return null;
+        }, attempts: 3);
+
+        if ($error !== null) {
+            $this->addError('websiteRegistration', $error);
+        }
+
+        unset($this->websiteRegistrations, $this->websitePlayersCount);
+    }
+
+    public function restoreGame(): void
+    {
+        Game::query()->whereKey($this->game->id)->upcoming()->whereNotNull('cancelled_at')
+            ->update(['cancelled_at' => null, 'cancellation_reason' => null]);
+        $this->game->refresh();
+        unset($this->websitePlayersCount);
+    }
+
+    // Заявки из вебхука Руды teamRegistered. Участия появляются после statisticsSubmitted.
     #[Computed]
     public function registrations()
     {
@@ -86,6 +247,20 @@ class GameShow extends Component
             ->where('game_id', $this->game->id)
             ->orderBy('created_at')
             ->get();
+    }
+
+    #[Computed]
+    public function registrationPhoneList(): string
+    {
+        return $this->formatPhoneList($this->registrations
+            ->map(fn (RudaRegistration $registration): ?string => $registration->smsPhone()));
+    }
+
+    #[Computed]
+    public function participationPhoneList(): string
+    {
+        return $this->formatPhoneList($this->participations
+            ->map(fn (GameParticipation $participation): ?string => RussianPhone::international($participation->team?->phone)));
     }
 
     // Доходы сверх билетов (страница «Доходы», категория «по играм»)
@@ -151,20 +326,25 @@ class GameShow extends Component
             'category_id' => 'required|integer|exists:game_categories,id',
             'name' => 'required|string|max:255',
             'played_at' => 'required|date',
-            'venue' => 'nullable|string|max:255',
+            'venue_id' => 'nullable|integer|exists:venues,id',
             'cost' => 'nullable|numeric|min:0',
+        ], [
+            'venue_id.exists' => 'Выбранная площадка больше недоступна.',
         ]);
+
+        $venue = $this->venue_id === null ? null : Venue::findOrFail($this->venue_id);
 
         $this->game->update([
             'product_id' => $this->product_id,
             'category_id' => $this->category_id,
             'name' => $this->name,
             'played_at' => Carbon::parse($this->played_at),
-            'venue' => $this->venue ?: null,
+            'venue_id' => $venue?->id,
+            'venue' => $venue->name ?? $this->game->venue,
             'cost' => $this->cost !== '' ? $this->cost : null,
         ]);
 
-        $this->game->refresh()->load(['product', 'category']);
+        $this->game->refresh()->load(['product', 'category', 'venueRecord']);
         $this->modal('edit-game')->close();
     }
 
@@ -208,6 +388,7 @@ class GameShow extends Component
 
         // Фильтруем в PHP: LIKE в SQLite не умеет без учёта регистра для кириллицы
         return Team::query()
+            ->when($this->game->isUpcoming(), fn ($query) => $query->active())
             ->whereNotIn('id', $this->participations->pluck('team_id'))
             ->orderByDesc('last_game_at')
             ->orderBy('current_name')
@@ -260,7 +441,7 @@ class GameShow extends Component
             return;
         }
 
-        $team = Team::findOrFail($this->addTeamId);
+        $team = Team::query()->when($this->game->isUpcoming(), fn ($query) => $query->active())->findOrFail($this->addTeamId);
 
         GameParticipation::create([
             'game_id' => $this->game->id,
@@ -292,14 +473,28 @@ class GameShow extends Component
         }
 
         $this->game->refresh();
-        unset($this->participations, $this->teamOptions, $this->revenueItemized);
+        unset($this->participations, $this->participationPhoneList, $this->teamOptions, $this->revenueItemized);
     }
 
     public function delete()
     {
-        $this->game->delete();
+        if (! $this->game->removeFromSchedule()) {
+            $this->game->refresh();
+            unset($this->websitePlayersCount);
+
+            return null;
+        }
 
         return $this->redirect(route('admin.games'), navigate: true);
+    }
+
+    /** @param Collection<int, string|null> $phones */
+    private function formatPhoneList(Collection $phones): string
+    {
+        return $phones
+            ->filter()
+            ->unique()
+            ->implode(',');
     }
 
     private function fillEditForm(): void
@@ -308,7 +503,7 @@ class GameShow extends Component
         $this->category_id = $this->game->category_id;
         $this->name = $this->game->name;
         $this->played_at = $this->game->played_at->format('Y-m-d\TH:i');
-        $this->venue = $this->game->venue ?? '';
+        $this->venue_id = $this->game->venue_id;
         $this->cost = $this->game->cost !== null ? (string) $this->game->cost : '';
     }
 

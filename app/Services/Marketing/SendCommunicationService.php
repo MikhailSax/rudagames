@@ -12,17 +12,16 @@ class SendCommunicationService
     public function __construct(
         private readonly SmsSenderInterface $sms,
         private readonly MessengerSenderInterface $messenger,
-    ) {
-    }
+    ) {}
 
     /**
      * Отправляет одобренный черновик выбранным каналом.
      * Вызывается из админ-панели после того, как руководитель выбрал канал
      * и (опционально) отредактировал текст.
      *
-     * @param Communication $communication Черновик со статусом "черновик"
-     * @param string $channel "sms", "email" или "messenger"
-     * @param string $finalMessageText Финальный текст (после правок руководителя)
+     * @param  Communication  $communication  Черновик со статусом "черновик"
+     * @param  string  $channel  "sms", "email" или "messenger"
+     * @param  string  $finalMessageText  Финальный текст (после правок руководителя)
      */
     public function send(Communication $communication, string $channel, string $finalMessageText): bool
     {
@@ -59,14 +58,14 @@ class SendCommunicationService
 
     private function sendEmail(?string $email, string $message): bool
     {
-        if (!$email) {
+        if (! $email) {
             return false;
         }
 
         // TODO: заменить на реальный Mailable, когда определимся с шаблоном письма.
         // Пока — минимальная отправка через встроенный Mail фасад Laravel.
         Mail::raw($message, function ($mail) use ($email) {
-            $mail->to($email)->subject('Сообщение от Ruda Games');
+            $mail->to($email)->subject('Сообщение от «'.config('app.name').'»');
         });
 
         return true;

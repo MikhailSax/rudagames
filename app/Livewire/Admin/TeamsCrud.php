@@ -2,9 +2,15 @@
 
 namespace App\Livewire\Admin;
 
+use App\Exceptions\TeamNameTaken;
 use App\Models\Communication;
 use App\Models\Product;
 use App\Models\Team;
+use App\Models\TeamAccessRequest;
+use App\Models\TeamDeletionRequest;
+use App\Models\User;
+use App\Services\CaptainTeams;
+use App\Services\TeamAccess;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
@@ -34,6 +40,16 @@ class TeamsCrud extends Component
     public string $email = '';
 
     public ?int $favorite_product_id = null;
+
+    public ?string $deletionStatus = null;
+
+    public ?string $accessStatus = null;
+
+    public array $claimTeams = [];
+
+    public array $claimNotes = [];
+
+    public ?int $newCaptain = null;
 
     // --- История коммуникаций (Модуль 7) ---
     public ?int $historyTeamId = null;
@@ -66,6 +82,96 @@ class TeamsCrud extends Component
     public function products()
     {
         return Product::orderBy('name')->get();
+    }
+
+    #[Computed]
+    public function pendingDeletions()
+    {
+        return TeamDeletionRequest::query()->pending()->with('team.captainParticipant')
+            ->oldest('id')->simplePaginate(10, pageName: 'deletionPage');
+    }
+
+    #[Computed]
+    public function pendingClaims()
+    {
+        return TeamAccessRequest::query()->pending()->where('kind', TeamAccessRequest::CLAIM)
+            ->with('participant')->oldest('id')->simplePaginate(10, pageName: 'claimPage');
+    }
+
+    public function claimCandidates(string $name)
+    {
+        return Team::query()->active()->matchingName($name)->whereNull('captain_participant_id')
+            ->with(['games' => fn ($games) => $games->orderByDesc('games.played_at')->limit(3)])
+            ->orderBy('id')->get();
+    }
+
+    public function reviewClaim(int $requestId, bool $approve, TeamAccess $teams): void
+    {
+        $staff = auth('web')->user();
+        abort_unless($staff instanceof User, 403);
+        $this->resetErrorBag('claimTeam');
+        $this->validate([
+            "claimTeams.{$requestId}" => 'nullable|integer',
+            "claimNotes.{$requestId}" => 'nullable|string|max:500',
+        ]);
+        $teamId = $this->claimTeams[$requestId] ?? null;
+        if ($approve && ! $teamId) {
+            $claim = TeamAccessRequest::query()->where('kind', TeamAccessRequest::CLAIM)->findOrFail($requestId);
+            $candidates = $this->claimCandidates($claim->team_name);
+            if ($candidates->count() !== 1) {
+                $this->addError('claimTeam', 'Выберите подходящую команду без капитана.');
+
+                return;
+            }
+            $teamId = $candidates->first()->id;
+        }
+
+        $reviewed = $teams->reviewClaim($requestId, $staff, $approve ? (int) $teamId : null,
+            $approve ? null : ($this->claimNotes[$requestId] ?? null));
+        $this->accessStatus = match (true) {
+            ! $reviewed => 'Запрос уже рассмотрен.',
+            $approve => 'Капитан подтверждён.',
+            default => 'Запрос отклонён.',
+        };
+        unset($this->claimTeams[$requestId], $this->claimNotes[$requestId], $this->pendingClaims, $this->teams);
+        $this->resetPage('claimPage');
+    }
+
+    #[Computed]
+    public function editingTeam(): ?Team
+    {
+        return $this->editingId === null ? null : Team::query()->active()
+            ->whereNotNull('captain_participant_id')->with([
+                'captainParticipant:id,name', 'members:id,name', 'accessRequests' => fn ($requests) => $requests
+                    ->pending()->where('kind', TeamAccessRequest::JOIN)->with('participant:id,name'),
+            ])->find($this->editingId);
+    }
+
+    public function transferCaptain(TeamAccess $teams): void
+    {
+        $staff = auth('web')->user();
+        abort_unless($staff instanceof User && $this->editingId !== null, 403);
+        $this->validate(['newCaptain' => 'required|integer']);
+        $teams->transferCaptain($this->editingId, $this->newCaptain, $staff);
+        $this->newCaptain = null;
+        $this->accessStatus = 'Капитан команды изменён.';
+        unset($this->editingTeam, $this->teams);
+        $this->modal('team-form')->close();
+    }
+
+    public function reviewDeletion(int $requestId, bool $approve, CaptainTeams $teams): void
+    {
+        $staff = auth('web')->user();
+        abort_unless($staff instanceof User, 403);
+
+        $reviewed = $teams->reviewDeletion($requestId, $staff, $approve);
+        $this->deletionStatus = match (true) {
+            ! $reviewed => 'Запрос уже рассмотрен.',
+            $approve => 'Удаление команды подтверждено.',
+            default => 'Запрос на удаление отклонён.',
+        };
+        $this->resetPage('deletionPage');
+        unset($this->pendingDeletions, $this->teams);
     }
 
     #[Computed]
@@ -135,6 +241,7 @@ class TeamsCrud extends Component
         $team = Team::findOrFail($id);
 
         $this->editingId = $team->id;
+        $this->newCaptain = null;
         $this->current_name = $team->current_name;
         $this->captain_name = $team->captain_name ?? '';
         $this->phone = $team->phone ?? '';
@@ -147,6 +254,7 @@ class TeamsCrud extends Component
     public function save(): void
     {
         $normalizedPhone = preg_replace('/\D/', '', $this->phone) ?: null;
+        $this->current_name = Team::cleanName($this->current_name);
 
         $this->validate([
             'current_name' => 'required|string|max:255',
@@ -174,10 +282,13 @@ class TeamsCrud extends Component
             'favorite_product_id' => $this->favorite_product_id,
         ];
 
-        if ($this->editingId) {
-            Team::findOrFail($this->editingId)->update($data);
-        } else {
-            Team::create($data);
+        try {
+            $team = $this->editingId ? Team::findOrFail($this->editingId) : new Team;
+            $team->fill($data)->save();
+        } catch (TeamNameTaken $error) {
+            $this->addError('current_name', $error->getMessage());
+
+            return;
         }
 
         $this->modal('team-form')->close();
@@ -186,7 +297,7 @@ class TeamsCrud extends Component
 
     public function delete(int $id): void
     {
-        Team::findOrFail($id)->delete();
+        Team::query()->active()->whereNull('captain_participant_id')->findOrFail($id)->delete();
     }
 
     // --- История коммуникаций (Модуль 7) ---
@@ -224,6 +335,7 @@ class TeamsCrud extends Component
     private function resetForm(): void
     {
         $this->editingId = null;
+        $this->newCaptain = null;
         $this->current_name = '';
         $this->captain_name = '';
         $this->phone = '';

@@ -1,0 +1,113 @@
+<?php
+
+namespace App\Services\ClientCommunications;
+
+use App\Models\ClientMessage;
+use App\Models\Participant;
+use App\Services\ParticipantAuth\Provider;
+use App\Services\RegistrationNotifications\Messenger;
+use Illuminate\Support\Facades\DB;
+
+class ClientOutbox
+{
+    public function __construct(private Messenger $messenger) {}
+
+    public function problem(Participant $participant, string $kind): ?string
+    {
+        if ($participant->chat_revoked_at !== null
+            || ($participant->notification_status === Participant::REVOKED && $participant->last_inbound_at === null && $participant->chat_allowed_at === null)) {
+            return 'Разрешение на сообщения отозвано';
+        }
+        if ($participant->messenger_id === null
+            || ($participant->notification_status !== Participant::ENABLED && $participant->last_inbound_at === null && $participant->chat_allowed_at === null)) {
+            return 'Клиент ещё не подключил диалог в мессенджере';
+        }
+        if ($kind === 'campaign' && $participant->marketing_consent_at === null) {
+            return 'Клиент не подписан на рассылку';
+        }
+        if (in_array($kind, ['after_game', 'feedback'], true) && $participant->notification_status !== Participant::ENABLED) {
+            return 'Клиент не включил уведомления об играх';
+        }
+        if ($kind === 'after_game' && ! config('games.delivery_enabled')) {
+            return 'Отправка уведомлений об играх выключена';
+        }
+        if (! $this->messenger->configured($participant->provider)) {
+            return 'Канал отправки не настроен';
+        }
+
+        return null;
+    }
+
+    public function run(AfterGameMessages $afterGame): void
+    {
+        $gameMessagesEnabled = config('games.delivery_enabled');
+        if ($gameMessagesEnabled) {
+            $afterGame->queueDue();
+        }
+
+        $expired = ClientMessage::query()->where('status', 'sending')->where('claimed_at', '<=', now('UTC')->subMinutes(3));
+        (clone $expired)->whereHas('participant', fn ($query) => $query->where('provider', Provider::Telegram->value))
+            ->update(['status' => 'unknown', 'last_error' => 'telegram_claim_expired', 'claimed_at' => null, 'next_attempt_at' => null]);
+        (clone $expired)->where('attempts', '>=', 5)
+            ->update(['status' => 'unknown', 'last_error' => 'vk_claim_expired', 'claimed_at' => null, 'next_attempt_at' => null]);
+        $expired->update(['status' => 'pending', 'claimed_at' => null, 'next_attempt_at' => now('UTC')]);
+
+        $deadline = hrtime(true) + 35_000_000_000;
+        $due = ClientMessage::query()->where('status', 'pending')->where('next_attempt_at', '<=', now('UTC'))
+            ->when(! $gameMessagesEnabled, fn ($query) => $query->where('kind', '!=', 'after_game'));
+        foreach ((clone $due)->orderBy('next_attempt_at')->orderBy('id')->limit(100)->pluck('id') as $id) {
+            if (hrtime(true) >= $deadline) {
+                break;
+            }
+            if ((clone $due)->whereKey($id)->update([
+                'status' => 'sending', 'claimed_at' => now('UTC'), 'attempts' => DB::raw('attempts + 1'),
+            ]) === 1) {
+                $message = ClientMessage::query()->with(['participant', 'game', 'scenario', 'team', 'participation.websiteRegistration.participant', 'participation.team.captainParticipant'])->find($id);
+                if ($message !== null) {
+                    $this->deliver($message, $afterGame);
+                }
+            }
+        }
+    }
+
+    private function deliver(ClientMessage $message, AfterGameMessages $afterGame): void
+    {
+        $participant = $message->participant;
+        if (($message->kind === 'campaign' && ($message->team?->captain_participant_id !== $participant->id || $message->team?->archived_at !== null))
+            || ($message->kind === 'after_game' && ! $afterGame->stillEligible($message))) {
+            $this->finish($message, 'skipped', 'audience_changed');
+
+            return;
+        }
+        if ($this->problem($participant, $message->kind) !== null) {
+            $this->finish($message, 'blocked', 'channel_not_enabled');
+
+            return;
+        }
+
+        ['status' => $status, 'reason' => $reason, 'delay' => $delay] = $this->messenger->send(
+            $participant, $message, (string) $message->body, $message->photos[0]['path'] ?? null,
+        );
+        if ($status === 'blocked') {
+            Participant::query()->whereKey($participant->id)
+                ->where('messenger_id', $participant->messenger_id)
+                ->where('last_inbound_at', $participant->getRawOriginal('last_inbound_at'))
+                ->update(['chat_revoked_at' => now('UTC')]);
+        }
+        if ($status === 'pending' && $message->attempts >= 5) {
+            $status = 'failed';
+        }
+        $this->finish($message, $status, $reason, $delay);
+    }
+
+    private function finish(ClientMessage $message, string $status, ?string $reason, int $delay = 0): void
+    {
+        ClientMessage::query()->whereKey($message->id)->where('status', 'sending')
+            ->where('claimed_at', $message->getRawOriginal('claimed_at'))->where('attempts', $message->attempts)
+            ->update([
+                'status' => $status, 'last_error' => $reason, 'claimed_at' => null,
+                'sent_at' => $status === 'sent' ? now('UTC') : null,
+                'next_attempt_at' => $status === 'pending' ? now('UTC')->addSeconds($delay) : null,
+            ]);
+    }
+}

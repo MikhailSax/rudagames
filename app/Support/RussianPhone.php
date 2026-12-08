@@ -23,4 +23,14 @@ final class RussianPhone
 
         return $digits === null ? null : '+'.$digits;
     }
+
+    public static function formatted(?string $phone): ?string
+    {
+        $digits = self::digits($phone);
+        if ($digits === null) {
+            return null;
+        }
+
+        return sprintf('+7 %s %s-%s-%s', substr($digits, 1, 3), substr($digits, 4, 3), substr($digits, 7, 2), substr($digits, 9, 2));
+    }
 }

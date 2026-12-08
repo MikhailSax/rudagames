@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\GameRegistration;
 use App\Models\Team;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -15,13 +16,17 @@ class RecalculateTeamProfiles extends Command
 
     // Модуль 3 / 5: пороги lifecycle_stage — по количеству сыгранных игр
     private const LIFECYCLE_NEW_MAX = 1;
+
     private const LIFECYCLE_DEVELOPING_MAX = 4;
+
     private const LIFECYCLE_REGULAR_MAX = 14;
     // 15+ игр -> "ядро сообщества"
 
     // Модуль 5: пороги activity_status — дней с последней игры
     private const ACTIVITY_ACTIVE_DAYS = 30;
+
     private const ACTIVITY_COOLING_DAYS = 90;
+
     private const ACTIVITY_DORMANT_DAYS = 365;
 
     // 365+ дней -> "потерянная"
@@ -45,6 +50,12 @@ class RecalculateTeamProfiles extends Command
 
     private function recalculateOne(Team $team, Carbon $now): void
     {
+        if ($team->captain_participant_id !== null) {
+            $this->recalculateCaptainTeam($team, $now);
+
+            return;
+        }
+
         $agg = DB::table('game_participations')
             ->join('games', 'games.id', '=', 'game_participations.game_id')
             ->where('game_participations.team_id', $team->id)
@@ -57,18 +68,18 @@ class RecalculateTeamProfiles extends Command
             ')
             ->first();
 
-        if (!$agg || $agg->games_count === 0) {
+        if (! $agg || $agg->games_count === 0) {
             return; // у команды нет участий — оставляем поля как есть
         }
 
         $firstGame = Carbon::parse($agg->first_game_at);
         $lastGame = Carbon::parse($agg->last_game_at);
-        $gamesCount = (int)$agg->games_count;
+        $gamesCount = (int) $agg->games_count;
 
         // Средний интервал между играми: суммарный охват / (кол-во игр - 1)
         // Если игра всего одна — интервал не определён.
         $avgIntervalDays = $gamesCount > 1
-            ? (int)round($firstGame->diffInDays($lastGame) / ($gamesCount - 1))
+            ? (int) round($firstGame->diffInDays($lastGame) / ($gamesCount - 1))
             : null;
 
         // Есть ли у команды будущая (ещё не прошедшая) игра —
@@ -100,6 +111,30 @@ class RecalculateTeamProfiles extends Command
                 : $this->activityStatus($lastGame, $now),
             'ltv' => $agg->total_revenue,
             'favorite_product_id' => $favoriteProductId,
+        ]);
+    }
+
+    private function recalculateCaptainTeam(Team $team, Carbon $now): void
+    {
+        $participations = DB::table('game_participations')
+            ->join('games', 'games.id', '=', 'game_participations.game_id')
+            ->leftJoin('game_registrations', 'game_registrations.id', '=', 'game_participations.website_registration_id')
+            ->whereNotNull('game_participations.report_confirmed_at')->where('game_participations.players_count', '>', 0)
+            ->whereNull('games.cancelled_at')
+            ->where(fn ($query) => $query->where('game_participations.team_id', $team->id)
+                ->orWhere(fn ($entry) => $entry->where('game_registrations.team_id', $team->id)->whereNull('game_registrations.cancelled_at')));
+
+        $history = (clone $participations)->selectRaw('COUNT(DISTINCT games.id) as game_count, MAX(games.played_at) as last_game_at')->first();
+        $upcoming = GameRegistration::query()->whereBelongsTo($team)->whereNull('cancelled_at')
+            ->whereHas('game', fn ($query) => $query->upcoming()->whereNull('cancelled_at'))->exists();
+        $favorite = (clone $participations)->select('games.product_id')->groupBy('games.product_id')
+            ->orderByRaw('COUNT(DISTINCT games.id) DESC')->orderBy('games.product_id')->value('games.product_id');
+        $lastGame = $history->last_game_at === null ? null : Carbon::parse($history->last_game_at, config('games.timezone'));
+
+        $team->update([
+            'lifecycle_stage' => $this->lifecycleStage((int) $history->game_count),
+            'activity_status' => $upcoming ? 'активная' : ($lastGame ? $this->activityStatus($lastGame, $now) : null),
+            'favorite_product_id' => $favorite,
         ]);
     }
 

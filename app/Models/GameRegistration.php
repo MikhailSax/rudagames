@@ -1,0 +1,54 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class GameRegistration extends Model
+{
+    public const MAX_PLAYERS = 65535;
+
+    public const MAX_COMMENT_LENGTH = 500;
+
+    protected $fillable = ['participant_id', 'team_id', 'team_name', 'players_count', 'captain_name', 'captain_phone', 'comment'];
+
+    protected $casts = ['cancelled_at' => 'datetime', 'registered_at' => 'datetime'];
+
+    public function team(): BelongsTo
+    {
+        return $this->belongsTo(Team::class);
+    }
+
+    /** @return BelongsTo<Game, $this> */
+    public function game(): BelongsTo
+    {
+        return $this->belongsTo(Game::class);
+    }
+
+    /** @return BelongsTo<Participant, $this> */
+    public function participant(): BelongsTo
+    {
+        return $this->belongsTo(Participant::class);
+    }
+
+    public function scopeVisibleTo(Builder $query, Participant $participant): void
+    {
+        $query->where(fn (Builder $registration) => $registration
+            ->whereHas('team', fn (Builder $team) => $team->availableTo($participant))
+            ->orWhere(fn (Builder $legacy) => $legacy->whereNull('team_id')->where('participant_id', $participant->id)));
+    }
+
+    public function canManage(Participant $participant): bool
+    {
+        return $this->participant_id === $participant->id || $this->team?->captain_participant_id === $participant->id;
+    }
+
+    /** @return HasMany<RegistrationDelivery, $this> */
+    public function deliveries(): HasMany
+    {
+        return $this->hasMany(RegistrationDelivery::class, 'registration_id');
+    }
+}

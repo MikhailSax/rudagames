@@ -10,6 +10,7 @@ use App\Models\Team;
 use App\Models\TeamNameHistory;
 use Illuminate\Support\Facades\DB;
 use Maatwebsite\Excel\Facades\Excel;
+use PhpOffice\PhpSpreadsheet\Shared\Date;
 
 /**
  * Обмен данными с rudagames.com: разбирает xlsx-выгрузку сайта (мероприятия,
@@ -54,6 +55,7 @@ class TeamsGamesImportService
                     'reason' => 'Некорректный телефон после нормализации: '.$phone,
                 ];
                 $stats['skipped']++;
+
                 continue;
             }
 
@@ -86,10 +88,9 @@ class TeamsGamesImportService
                     $isNewTeam = ! $team->exists;
 
                     if ($isNewTeam) {
-                        $team->current_name = $teamName;
                         $team->captain_name = trim($data['Имя капитана'] ?? '') ?: null;
                         $team->email = trim($data['Почта'] ?? '') ?: null;
-                        $team->save();
+                        $team->saveImportedName($teamName, 'Импорт');
                         $stats['teams_created']++;
 
                         TeamNameHistory::create([
@@ -105,9 +106,8 @@ class TeamsGamesImportService
                             'used_at' => $playedAt,
                         ]);
 
-                        if ($playedAt >= ($team->last_game_at ?? $playedAt)) {
-                            $team->current_name = $teamName;
-                            $team->save();
+                        if ($team->captain_participant_id === null && $playedAt >= ($team->last_game_at ?? $playedAt)) {
+                            $team->saveImportedName($teamName, 'Импорт');
                         }
                         $stats['teams_renamed']++;
                     }
@@ -153,7 +153,7 @@ class TeamsGamesImportService
 
         // Excel иногда отдаёт дату как serial number
         if (is_numeric($value)) {
-            return \PhpOffice\PhpSpreadsheet\Shared\Date::excelToDateTimeObject($value)
+            return Date::excelToDateTimeObject($value)
                 ->format('Y-m-d H:i:s');
         }
 

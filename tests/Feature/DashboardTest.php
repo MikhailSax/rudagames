@@ -2,9 +2,9 @@
 
 use App\Models\User;
 
-test('guests visiting the home page are redirected to login', function () {
+test('guests visiting the home page see the public schedule', function () {
     $response = $this->get(route('home'));
-    $response->assertRedirect(route('login'));
+    $response->assertOk()->assertSeeText('Ближайшие игры');
 });
 
 test('authenticated users visiting the home page are redirected to analytics', function () {

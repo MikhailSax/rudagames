@@ -5,9 +5,12 @@ namespace App\Livewire\Admin;
 use App\Models\Game;
 use App\Models\GameCategory;
 use App\Models\Product;
+use App\Models\Venue;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -24,6 +27,9 @@ class GamesCrud extends Component
 
     public string $timeFilter = 'all'; // all | upcoming | past
 
+    #[Locked]
+    public bool $showCurrentRegistration = false;
+
     public ?int $editingId = null;
 
     // --- Поля создания/редактирования игры ---
@@ -35,7 +41,9 @@ class GamesCrud extends Component
 
     public string $played_at = '';
 
-    public string $venue = '';
+    public ?int $venue_id = null;
+
+    public ?string $legacyVenue = null;
 
     public string $cost = '';
 
@@ -50,17 +58,22 @@ class GamesCrud extends Component
 
     public bool $revenueItemized = false;
 
+    public function mount(): void
+    {
+        $this->showCurrentRegistration = request()->query('tab') === 'registration';
+    }
+
     #[Computed]
     public function games()
     {
         return Game::query()
-            ->with(['product', 'category'])
-            ->withCount(['participations', 'expenses'])
+            ->with(['product', 'category', 'venueRecord'])
+            ->withCount(['participations', 'expenses', 'websiteRegistrations'])
             ->withAvg('participations', 'players_count')
             ->when($this->search !== '', fn ($q) => $q->where('name', 'like', "%{$this->search}%"))
             ->when($this->productFilter, fn ($q) => $q->where('product_id', $this->productFilter))
-            ->when($this->timeFilter === 'upcoming', fn ($q) => $q->where('played_at', '>', now()))
-            ->when($this->timeFilter === 'past', fn ($q) => $q->where('played_at', '<=', now()))
+            ->when($this->timeFilter === 'upcoming', fn ($q) => $q->upcoming())
+            ->when($this->timeFilter === 'past', fn ($q) => $q->past())
             ->orderByDesc('played_at')
             ->paginate(20);
     }
@@ -69,6 +82,13 @@ class GamesCrud extends Component
     public function products()
     {
         return Product::orderBy('name')->get();
+    }
+
+    /** @return Collection<int, Venue> */
+    #[Computed]
+    public function venues(): Collection
+    {
+        return Venue::orderBy('name')->orderBy('id')->get();
     }
 
     #[Computed]
@@ -119,7 +139,8 @@ class GamesCrud extends Component
         $this->category_id = $game->category_id;
         $this->name = $game->name;
         $this->played_at = $game->played_at->format('Y-m-d\TH:i');
-        $this->venue = $game->venue ?? '';
+        $this->venue_id = $game->venue_id;
+        $this->legacyVenue = $game->venueName();
         $this->cost = $game->cost !== null ? (string) $game->cost : '';
 
         $this->resetErrorBag();
@@ -133,24 +154,27 @@ class GamesCrud extends Component
             'category_id' => 'required|integer|exists:game_categories,id',
             'name' => 'required|string|max:255',
             'played_at' => 'required|date',
-            'venue' => 'nullable|string|max:255',
+            'venue_id' => $this->editingId ? 'nullable|integer|exists:venues,id' : 'required|integer|exists:venues,id',
             'cost' => 'nullable|numeric|min:0',
+        ], [
+            'venue_id.required' => 'Выберите площадку.',
+            'venue_id.exists' => 'Выбранная площадка больше недоступна.',
         ]);
+
+        $game = $this->editingId ? Game::findOrFail($this->editingId) : new Game;
+        $venue = $this->venue_id === null ? null : Venue::findOrFail($this->venue_id);
 
         $data = [
             'product_id' => $this->product_id,
             'category_id' => $this->category_id,
             'name' => $this->name,
             'played_at' => Carbon::parse($this->played_at),
-            'venue' => $this->venue ?: null,
+            'venue_id' => $venue?->id,
+            'venue' => $venue->name ?? $game->venue,
             'cost' => $this->cost !== '' ? $this->cost : null,
         ];
 
-        if ($this->editingId) {
-            Game::findOrFail($this->editingId)->update($data);
-        } else {
-            Game::create($data);
-        }
+        $game->fill($data)->save();
 
         $this->modal('game-form')->close();
         $this->resetForm();
@@ -158,7 +182,7 @@ class GamesCrud extends Component
 
     public function delete(int $id): void
     {
-        Game::findOrFail($id)->delete();
+        Game::findOrFail($id)->removeFromSchedule();
     }
 
     // --- Модуль 2: ручной ввод финансов после игры ---
@@ -200,7 +224,8 @@ class GamesCrud extends Component
         $this->category_id = null;
         $this->name = '';
         $this->played_at = '';
-        $this->venue = '';
+        $this->venue_id = null;
+        $this->legacyVenue = null;
         $this->cost = '';
         $this->resetErrorBag();
     }

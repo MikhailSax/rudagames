@@ -10,7 +10,9 @@
             <div class="flex items-center gap-2 mt-1">
                 <flux:badge color="zinc" size="sm">{{ $game->product->name }}</flux:badge>
                 <flux:badge color="zinc" size="sm">{{ $game->category->name }}</flux:badge>
-                @if ($game->played_at->isFuture())
+                @if ($game->cancelled_at !== null)
+                    <flux:badge color="zinc" size="sm">отменена</flux:badge>
+                @elseif ($game->isUpcoming())
                     <flux:badge color="blue" size="sm">предстоящая</flux:badge>
                 @else
                     <flux:badge color="teal" size="sm">прошедшая</flux:badge>
@@ -20,15 +22,20 @@
 
         <div class="flex gap-2">
             <flux:button variant="ghost" wire:click="openEdit">Изменить</flux:button>
-            <flux:button
-                variant="ghost"
-                wire:click="delete"
-                wire:confirm="Удалить игру «{{ $game->name }}»? Это также удалит все связанные регистрации команд."
-            >
-                Удалить
-            </flux:button>
+            @if ($game->cancelled_at && $game->isUpcoming())
+                <flux:button variant="ghost" wire:click="restoreGame">Восстановить игру</flux:button>
+            @elseif (! $game->cancelled_at)
+                <flux:button variant="ghost" wire:click="delete"
+                    wire:confirm="{{ $this->websiteRegistrations->isNotEmpty() ? 'Отменить игру «'.$game->name.'»?' : 'Удалить игру «'.$game->name.'»? Связанные заявки из Руды будут удалены.' }}">
+                    {{ $this->websiteRegistrations->isNotEmpty() ? 'Отменить игру' : 'Удалить' }}
+                </flux:button>
+            @endif
         </div>
     </div>
+
+    @if ($game->cancelled_at)
+        <flux:text>{{ $game->cancellation_reason === 'ruda' ? 'Игра отменена после удаления из расписания Руды.' : 'Игра отменена организатором.' }}</flux:text>
+    @endif
 
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <flux:card class="space-y-1">
@@ -37,14 +44,17 @@
         </flux:card>
         <flux:card class="space-y-1">
             <flux:text size="sm" variant="subtle">Площадка</flux:text>
-            <flux:heading size="lg">{{ $game->venue ?? '—' }}</flux:heading>
+            <flux:heading size="lg">{{ $game->venueName() ?? 'Площадка уточняется' }}</flux:heading>
+            @if ($game->venueRecord?->address)
+                <flux:text size="sm">{{ $game->venueRecord->address }}</flux:text>
+            @endif
         </flux:card>
         <flux:card class="space-y-1">
             <flux:text size="sm" variant="subtle">Стоимость участия</flux:text>
             <flux:heading size="lg">{{ $game->cost !== null ? number_format($game->cost, 0, ',', ' ').' ₽' : '—' }}</flux:heading>
         </flux:card>
         <flux:card class="space-y-1">
-            <flux:text size="sm" variant="subtle">Команд зарегистрировано</flux:text>
+            <flux:text size="sm" variant="subtle">Команд участвовало</flux:text>
             <flux:heading size="lg">{{ $this->participations->count() }}</flux:heading>
         </flux:card>
     </div>
@@ -196,6 +206,11 @@
         @include('livewire.admin.partials.copy-game-phones', ['phones' => $this->participationPhoneList])
     </flux:card>
 
+    @include('livewire.admin.partials.website-registrations')
+    @if (! $game->isUpcoming() && $game->cancelled_at === null)
+        @include('livewire.admin.partials.attendance-messages')
+    @endif
+
     @if ($this->registrations->isNotEmpty())
         <flux:card class="space-y-4">
             <div>
@@ -265,7 +280,7 @@
                 <flux:input wire:model="name" label="Название игры" class="sm:col-span-2" />
 
                 <flux:input wire:model="played_at" label="Дата и время" type="datetime-local" />
-                <flux:input wire:model="venue" label="Площадка" />
+                @include('livewire.admin.partials.venue-select', ['venueRequired' => false, 'venueFallback' => $game->venueName()])
 
                 <flux:input wire:model="cost" label="Стоимость участия, ₽" type="number" step="0.01" />
             </div>

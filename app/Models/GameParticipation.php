@@ -20,6 +20,9 @@ class GameParticipation extends Model
 
     protected $casts = [
         'revenue' => 'decimal:2',
+        'report_confirmed_at' => 'datetime',
+        'registration_matched_at' => 'datetime',
+        'registration_match_manual' => 'boolean',
     ];
 
     public function game(): BelongsTo
@@ -30,5 +33,10 @@ class GameParticipation extends Model
     public function team(): BelongsTo
     {
         return $this->belongsTo(Team::class);
+    }
+
+    public function websiteRegistration(): BelongsTo
+    {
+        return $this->belongsTo(GameRegistration::class);
     }
 }

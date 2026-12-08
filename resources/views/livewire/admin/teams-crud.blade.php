@@ -6,6 +6,42 @@
         </flux:button>
     </div>
 
+    @if ($deletionStatus)
+        <p role="status" class="text-sm font-medium">{{ $deletionStatus }}</p>
+    @endif
+    @if ($accessStatus)
+        <p role="status" class="text-sm font-medium">{{ $accessStatus }}</p>
+    @endif
+
+    @include('livewire.admin.partials.team-claims')
+
+    @if ($this->pendingDeletions->isNotEmpty())
+        <section aria-labelledby="team-deletion-requests" class="space-y-3 rounded-xl border border-amber-300 p-4 dark:border-amber-800">
+            <h2 id="team-deletion-requests" class="font-semibold">Запросы на удаление команд</h2>
+            <ul class="divide-y divide-zinc-200 dark:divide-zinc-700">
+                @foreach ($this->pendingDeletions as $deletion)
+                    <li wire:key="team-deletion-{{ $deletion->id }}" class="flex flex-wrap items-center justify-between gap-3 py-3">
+                        <div class="min-w-0">
+                            <p class="font-semibold wrap-break-word">{{ $deletion->team->current_name }} · команда №{{ $deletion->team_id }}</p>
+                            <flux:text size="sm">
+                                {{ $deletion->team->captainParticipant?->name ?? $deletion->team->captain_name ?? 'Капитан' }}
+                                · {{ $deletion->created_at->copy()->setTimezone(config('games.timezone'))->format('d.m.Y H:i') }}
+                            </flux:text>
+                        </div>
+                        <div class="flex flex-wrap gap-2">
+                            <flux:button size="sm" wire:click="reviewDeletion({{ $deletion->id }}, false)">Отклонить</flux:button>
+                            <flux:button size="sm" variant="danger" wire:click="reviewDeletion({{ $deletion->id }}, true)"
+                                wire:confirm="Подтвердить удаление команды «{{ $deletion->team->current_name }}» из личного кабинета?">
+                                Подтвердить удаление
+                            </flux:button>
+                        </div>
+                    </li>
+                @endforeach
+            </ul>
+            {{ $this->pendingDeletions->links() }}
+        </section>
+    @endif
+
     <div class="flex flex-col sm:flex-row gap-3">
         <flux:input
             wire:model.live.debounce.400ms="search"
@@ -46,6 +82,9 @@
                 <flux:table.row wire:key="team-{{ $team->id }}">
                     <flux:table.cell>
                         <div class="font-medium">{{ $team->current_name }}</div>
+                        @if ($team->archived_at)
+                            <flux:badge size="sm" color="zinc">В архиве</flux:badge>
+                        @endif
                         @if ($team->captain_name)
                             <flux:text size="sm" variant="subtle">{{ $team->captain_name }}</flux:text>
                         @endif
@@ -95,14 +134,16 @@
                             <flux:button size="sm" variant="ghost" wire:click="edit({{ $team->id }})">
                                 Изменить
                             </flux:button>
-                            <flux:button
-                                size="sm"
-                                variant="ghost"
-                                wire:click="delete({{ $team->id }})"
-                                wire:confirm="Удалить команду «{{ $team->current_name }}»? Это также удалит ВСЮ её историю игр и коммуникаций. Действие необратимо."
-                            >
-                                Удалить
-                            </flux:button>
+                            @if ($team->captain_participant_id === null && $team->archived_at === null)
+                                <flux:button
+                                    size="sm"
+                                    variant="ghost"
+                                    wire:click="delete({{ $team->id }})"
+                                    wire:confirm="Удалить команду «{{ $team->current_name }}»? Это также удалит ВСЮ её историю игр и коммуникаций. Действие необратимо."
+                                >
+                                    Удалить
+                                </flux:button>
+                            @endif
                         </div>
                     </flux:table.cell>
                 </flux:table.row>
@@ -137,6 +178,25 @@
                     @endforeach
                 </flux:select>
             </div>
+
+            @if ($editingTeam = $this->editingTeam)
+                @php($candidates = $editingTeam->members->toBase()->concat($editingTeam->accessRequests->pluck('participant'))->unique('id')->where('id', '!=', $editingTeam->captain_participant_id))
+                <div class="space-y-3 border-t border-zinc-200 pt-4 dark:border-zinc-700">
+                    <flux:heading>Доступ к команде</flux:heading>
+                    <flux:text>Капитан в личном кабинете: {{ $editingTeam->captainParticipant->name ?: 'Участник №'.$editingTeam->captain_participant_id }}</flux:text>
+                    @if ($candidates->isNotEmpty())
+                        <flux:select wire:model="newCaptain" label="Новый капитан">
+                            <flux:select.option value="">Выберите аккаунт</flux:select.option>
+                            @foreach ($candidates as $member)
+                                <flux:select.option value="{{ $member->id }}">{{ $member->name ?: 'Участник №'.$member->id }}{{ $editingTeam->members->contains('id', $member->id) ? '' : ' · запрос на вступление' }}</flux:select.option>
+                            @endforeach
+                        </flux:select>
+                        <flux:button wire:click="transferCaptain" wire:confirm="Сменить капитана? Прежний капитан потеряет доступ к команде.">Сменить капитана</flux:button>
+                    @else
+                        <flux:text>Новый капитан может отправить запрос на вступление со своего аккаунта.</flux:text>
+                    @endif
+                </div>
+            @endif
 
             <div class="flex justify-end gap-2">
                 <flux:modal.close>

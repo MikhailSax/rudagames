@@ -41,6 +41,31 @@ return [
         'webhook_secret' => env('TELEGRAM_WEBHOOK_SECRET'),
     ],
 
+    'participant_oauth' => [
+        'telegram' => [
+            'client_id' => env('PLAY_TELEGRAM_CLIENT_ID'),
+            'client_secret' => env('PLAY_TELEGRAM_CLIENT_SECRET'),
+            'redirect_uri' => env('PLAY_TELEGRAM_REDIRECT_URI'),
+        ],
+        'vk' => [
+            'client_id' => env('PLAY_VK_CLIENT_ID'),
+            'redirect_uri' => env('PLAY_VK_REDIRECT_URI'),
+        ],
+    ],
+
+    'participant_notifications' => [
+        'telegram' => [
+            'bot_token' => env('PLAY_TELEGRAM_BOT_TOKEN') ?: env('TELEGRAM_BOT_TOKEN'),
+            'bot_username' => env('PLAY_TELEGRAM_BOT_USERNAME') ?: env('TELEGRAM_BOT_USERNAME'),
+        ],
+        'vk' => [
+            'group_id' => env('PLAY_VK_GROUP_ID'),
+            'group_token' => env('PLAY_VK_GROUP_TOKEN'),
+            'callback_secret' => env('PLAY_VK_CALLBACK_SECRET'),
+            'callback_confirmation' => env('PLAY_VK_CALLBACK_CONFIRMATION'),
+        ],
+    ],
+
     // Вебхуки платформы Руда: базовый адрес для настроек партнера —
     // {APP_URL}/ruda/webhook/{RUDA_WEBHOOK_SECRET}
     'ruda' => [

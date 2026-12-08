@@ -17,6 +17,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // То же для вебхуков Руды — секрет передаётся в пути URL.
         $middleware->validateCsrfTokens(except: [
             'telegram/webhook',
+            'play/vk/webhook',
             'ruda/webhook/*',
         ]);
     })

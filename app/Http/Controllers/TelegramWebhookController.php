@@ -3,19 +3,17 @@
 namespace App\Http\Controllers;
 
 use App\Models\Team;
+use App\Services\ClientCommunications\ClientInbox;
+use App\Services\ParticipantAuth\Provider;
+use App\Services\RegistrationNotifications\NotificationChannel;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
-/**
- * Принимает апдейты от Telegram-бота (webhook). Единственная задача на сейчас —
- * связать telegram_chat_id с командой, когда она переходит по своей персональной
- * ссылке (Team::telegramInviteUrl()) и нажимает Start.
- */
 class TelegramWebhookController
 {
-    public function __invoke(Request $request): Response
+    public function __invoke(Request $request, NotificationChannel $notifications, ClientInbox $inbox): Response
     {
         $expectedSecret = config('services.telegram.webhook_secret');
 
@@ -23,11 +21,36 @@ class TelegramWebhookController
             abort(403);
         }
 
+        $membership = $request->input('my_chat_member');
+        $memberChatId = data_get($membership, 'chat.id');
+        $memberStatus = data_get($membership, 'new_chat_member.status');
+        if ($expectedSecret && data_get($membership, 'chat.type') === 'private'
+            && is_int($memberChatId) && $memberChatId > 0 && in_array($memberStatus, ['member', 'left', 'kicked'], true)) {
+            $inbox->setPermission(Provider::Telegram, (string) $memberChatId, $memberStatus === 'member');
+
+            return response()->noContent();
+        }
+
         $message = $request->input('message');
         $chatId = $message['chat']['id'] ?? null;
-        $text = trim($message['text'] ?? '');
+        $text = is_string($message['text'] ?? null) ? trim($message['text']) : '';
+        $private = $expectedSecret && ($message['chat']['type'] ?? null) === 'private'
+            && is_int($chatId) && $chatId > 0 && $chatId === ($message['from']['id'] ?? null);
 
-        if ($chatId && str_starts_with($text, '/start')) {
+        if ($private && (is_array($message['write_access_allowed'] ?? null) || in_array($text, ['/start', '/start organizer'], true))) {
+            $inbox->setPermission(Provider::Telegram, (string) $chatId, true);
+        } elseif (preg_match('/^\/start (play_[A-Za-z0-9]{32})$/D', $text, $match)) {
+            if ($private) {
+                $notifications->confirmLink(Provider::Telegram, $match[1], (string) $chatId);
+            }
+        } elseif ($private && is_int($message['message_id'] ?? null) && ! str_starts_with($text, '/start ')) {
+            $photos = is_array($message['photo'] ?? null) ? $message['photo'] : [];
+            $photo = data_get(end($photos), 'file_id');
+            $body = $text === '' && is_string($message['caption'] ?? null) ? trim($message['caption']) : $text;
+            $inbox->receive(Provider::Telegram, (string) $chatId, (string) $message['message_id'], $body,
+                is_string($photo) ? [['type' => 'telegram', 'file' => $photo]] : [],
+                is_int($message['date'] ?? null) ? $message['date'] : null);
+        } elseif ($chatId && str_starts_with($text, '/start')) {
             $this->handleStart((string) $chatId, $text);
         }
 
@@ -39,7 +62,7 @@ class TelegramWebhookController
         [, $token] = array_pad(explode(' ', $text, 2), 2, null);
 
         if (! $token) {
-            $this->reply($chatId, 'Привет! Чтобы подключить уведомления от Ruda Games, перейдите по персональной ссылке из личного кабинета — обычная кнопка Start её не заменит.');
+            $this->reply($chatId, 'Привет! Чтобы получать уведомления об играх, перейдите по персональной ссылке из личного кабинета.');
 
             return;
         }
@@ -47,7 +70,7 @@ class TelegramWebhookController
         $team = Team::where('telegram_link_token', $token)->first();
 
         if (! $team) {
-            $this->reply($chatId, 'Эта ссылка недействительна или устарела. Попросите новую в Ruda Games.');
+            $this->reply($chatId, 'Эта ссылка недействительна или устарела. Попросите новую у организатора.');
 
             return;
         }

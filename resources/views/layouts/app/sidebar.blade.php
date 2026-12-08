@@ -22,16 +22,16 @@
                 {{ __('Еженедельные отчёты') }}
             </flux:sidebar.item>
 
-            <flux:sidebar.item icon="users" :href="route('admin.teams')" :current="request()->routeIs('admin.teams')" wire:navigate>
+            @php($pendingTeamRequests = \App\Models\TeamDeletionRequest::query()->pending()->count() + \App\Models\TeamAccessRequest::query()->pending()->where('kind', \App\Models\TeamAccessRequest::CLAIM)->count())
+            <flux:sidebar.item icon="users" :href="route('admin.teams')" :current="request()->routeIs('admin.teams')" :badge="$pendingTeamRequests ?: null" badge-color="amber" wire:navigate>
                 {{ __('Команды') }}
             </flux:sidebar.item>
-            <flux:sidebar.item icon="megaphone" :href="route('admin.outreach')" :current="request()->routeIs('admin.outreach')" wire:navigate>
-                {{ __('Рассылка') }}
-            </flux:sidebar.item>
-
-            <flux:sidebar.item icon="inbox-stack" :href="route('admin.drafts')" :current="request()->routeIs('admin.drafts')" wire:navigate>
-                {{ __('Черновики рассылок') }}
-            </flux:sidebar.item>
+            <flux:sidebar.group heading="Связь с клиентами" class="grid">
+                <flux:sidebar.item icon="chat-bubble-left-right" :href="route('admin.client-chat')" :current="request()->routeIs('admin.client-chat')" wire:navigate>Чат с клиентами</flux:sidebar.item>
+                <flux:sidebar.item icon="megaphone" :href="route('admin.outreach')" :current="request()->routeIs('admin.outreach')" wire:navigate>Рассылка</flux:sidebar.item>
+                <flux:sidebar.item icon="clock" :href="route('admin.message-scenarios')" :current="request()->routeIs('admin.message-scenarios')" wire:navigate>Автоматические сообщения</flux:sidebar.item>
+            </flux:sidebar.group>
+            <livewire:admin.feedback-indicator :current="request()->routeIs('admin.feedback.*')" />
 
             <flux:sidebar.item icon="squares-2x2" :href="route('admin.products')" :current="request()->routeIs('admin.products')" wire:navigate>
                 {{ __('Продукты') }}
@@ -39,6 +39,10 @@
 
             <flux:sidebar.item icon="calendar" :href="route('admin.games')" :current="request()->routeIs('admin.games')" wire:navigate>
                 {{ __('Игры') }}
+            </flux:sidebar.item>
+
+            <flux:sidebar.item icon="map-pin" :href="route('admin.venues')" :current="request()->routeIs('admin.venues')" wire:navigate>
+                {{ __('Площадки') }}
             </flux:sidebar.item>
 
             <flux:sidebar.item icon="arrow-trending-up" :href="route('admin.incomes')" :current="request()->routeIs('admin.incomes')" wire:navigate>

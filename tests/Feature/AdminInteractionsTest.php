@@ -8,6 +8,7 @@ use App\Models\GameCategory;
 use App\Models\Product;
 use App\Models\Team;
 use App\Models\User;
+use App\Models\Venue;
 use Livewire\Livewire;
 
 test('sending a communication draft actually works end to end', function () {
@@ -92,16 +93,20 @@ test('editing a game persists changes', function () {
         'played_at' => now()->addDay(),
     ]);
 
+    $venue = Venue::create(['name' => 'Новая площадка', 'address' => 'ул. Ленина, 10']);
+
     Livewire::actingAs($user)
         ->test(GameShow::class, ['game' => $game])
         ->call('openEdit')
         ->set('name', 'Новое название')
-        ->set('venue', 'Новая площадка')
+        ->set('venue_id', $venue->id)
         ->call('saveEdit')
-        ->assertHasNoErrors();
+        ->assertHasNoErrors()
+        ->assertSee('ул. Ленина, 10');
 
-    expect($game->refresh()->name)->toBe('Новое название');
-    expect($game->venue)->toBe('Новая площадка');
+    expect($game->refresh()->name)->toBe('Новое название')
+        ->and($game->venue_id)->toBe($venue->id)
+        ->and($game->venue)->toBe('Новая площадка');
 });
 
 test('deleting a game redirects to the games list', function () {
