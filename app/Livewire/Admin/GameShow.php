@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Admin;
 
+use App\Models\ExpenseCategory;
 use App\Models\Game;
 use App\Models\GameCategory;
 use App\Models\GameParticipation;
@@ -20,6 +21,7 @@ use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
@@ -47,6 +49,12 @@ class GameShow extends Component
     public string $actual_revenue = '';
 
     public string $actual_expenses = '';
+
+    public ?int $expenseCategoryId = null;
+
+    public string $expenseAmount = '';
+
+    public string $expenseComment = '';
 
     // --- Добавление команды в игру ---
     public string $teamSearch = '';
@@ -277,11 +285,17 @@ class GameShow extends Component
         return $this->game->hasItemizedRevenue();
     }
 
-    // Расходы по статьям (страница «Расходы», группа «по играм»)
     #[Computed]
     public function gameExpenses()
     {
         return $this->game->expenses()->with('category')->orderBy('id')->get();
+    }
+
+    /** @return EloquentCollection<int, ExpenseCategory> */
+    #[Computed]
+    public function gameExpenseCategories(): EloquentCollection
+    {
+        return ExpenseCategory::where('group', ExpenseCategory::GROUP_GAME)->orderBy('name')->get();
     }
 
     #[Computed]
@@ -375,6 +389,42 @@ class GameShow extends Component
 
         $this->game->refresh();
         $this->modal('finance-form')->close();
+    }
+
+    public function openExpense(): void
+    {
+        $this->reset('expenseCategoryId', 'expenseAmount', 'expenseComment');
+        $this->resetValidation(['expenseCategoryId', 'expenseAmount', 'expenseComment']);
+        $this->modal('game-expense-form')->show();
+    }
+
+    public function saveExpense(): void
+    {
+        $this->validate([
+            'expenseCategoryId' => ['required', Rule::exists(ExpenseCategory::class, 'id')->where('group', ExpenseCategory::GROUP_GAME)],
+            'expenseAmount' => 'required|numeric|min:0.01|max:9999999999.99',
+            'expenseComment' => 'nullable|string|max:255',
+        ], [], [
+            'expenseCategoryId' => 'подкатегория',
+            'expenseAmount' => 'сумма',
+            'expenseComment' => 'комментарий',
+        ]);
+
+        DB::transaction(function () {
+            $game = Game::query()->lockForUpdate()->findOrFail($this->game->id);
+
+            $game->expenses()->create([
+                'expense_category_id' => $this->expenseCategoryId,
+                'amount' => $this->expenseAmount,
+                'spent_on' => $game->played_at->toDateString(),
+                'comment' => $this->expenseComment === '' ? null : $this->expenseComment,
+            ]);
+        });
+
+        $this->game->refresh();
+        unset($this->gameExpenses);
+        $this->reset('expenseCategoryId', 'expenseAmount', 'expenseComment');
+        $this->modal('game-expense-form')->close();
     }
 
     // --- Состав игры: добавить / удалить команду ---

@@ -116,7 +116,7 @@
         <div class="border-t border-zinc-100 dark:border-zinc-800 pt-3 space-y-2">
             <div class="flex items-center justify-between gap-2">
                 <flux:text size="sm" variant="subtle">Расходы по статьям</flux:text>
-                <flux:button size="sm" variant="ghost" icon="plus" :href="route('admin.expenses', ['game' => $game->id])" wire:navigate>
+                <flux:button size="sm" variant="ghost" icon="plus" wire:click="openExpense">
                     Добавить расход
                 </flux:button>
             </div>
@@ -341,6 +341,37 @@
                 <flux:button wire:click="addTeam" variant="primary">Добавить</flux:button>
             </div>
         </div>
+    </flux:modal>
+
+    <flux:modal name="game-expense-form" class="max-w-md">
+        <form wire:submit="saveExpense" class="space-y-4">
+            <flux:heading size="lg">Новый расход</flux:heading>
+
+            @if ($this->gameExpenseCategories->isEmpty())
+                <flux:callout variant="warning" icon="exclamation-triangle">
+                    <flux:callout.text>Сначала добавьте подкатегорию расходов по играм в разделе «Расходы».</flux:callout.text>
+                </flux:callout>
+            @else
+                <flux:select wire:model="expenseCategoryId" label="Подкатегория" placeholder="Выберите подкатегорию" required>
+                    <flux:select.option value="">Выберите подкатегорию</flux:select.option>
+                    @foreach ($this->gameExpenseCategories as $category)
+                        <flux:select.option :value="$category->id">{{ $category->name }}</flux:select.option>
+                    @endforeach
+                </flux:select>
+
+                <flux:input wire:model="expenseAmount" label="Сумма, ₽" type="number" step="0.01" min="0.01" required />
+                <flux:input wire:model="expenseComment" label="Комментарий" placeholder="Необязательно" maxlength="255" />
+            @endif
+
+            <div class="flex justify-end gap-2">
+                <flux:modal.close>
+                    <flux:button variant="filled">Отмена</flux:button>
+                </flux:modal.close>
+                @if ($this->gameExpenseCategories->isNotEmpty())
+                    <flux:button type="submit" variant="primary">Сохранить</flux:button>
+                @endif
+            </div>
+        </form>
     </flux:modal>
 
     <flux:modal name="finance-form" class="max-w-md">

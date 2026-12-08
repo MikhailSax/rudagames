@@ -126,6 +126,46 @@ test('game page shows itemized expenses and does not overwrite their sum', funct
     expect((float) $game->actual_expenses)->toBe(3000.0);
 });
 
+test('game page adds consecutive expenses without leaving the game', function () {
+    $game = expensesGame();
+    $host = ExpenseCategory::create(['group' => ExpenseCategory::GROUP_GAME, 'name' => 'Ведущий']);
+    $rent = ExpenseCategory::create(['group' => ExpenseCategory::GROUP_GAME, 'name' => 'Аренда зала']);
+    $office = ExpenseCategory::create(['group' => ExpenseCategory::GROUP_FIXED, 'name' => 'Офис']);
+
+    Livewire::actingAs(User::factory()->create())
+        ->test(GameShow::class, ['game' => $game])
+        ->assertSeeHtml('wire:click="openExpense"')
+        ->call('openExpense')
+        ->assertDispatched('modal-show', name: 'game-expense-form')
+        ->set('expenseCategoryId', $office->id)
+        ->set('expenseAmount', '2500')
+        ->call('saveExpense')
+        ->assertHasErrors('expenseCategoryId')
+        ->assertNotDispatched('modal-close')
+        ->set('expenseCategoryId', $host->id)
+        ->set('expenseComment', 'Оплата ведущему')
+        ->call('saveExpense')
+        ->assertHasNoErrors()
+        ->assertNoRedirect()
+        ->assertDispatched('modal-close', name: 'game-expense-form')
+        ->assertSee('Ведущий · Оплата ведущему')
+        ->call('openExpense')
+        ->assertSet('expenseCategoryId', null)
+        ->assertSet('expenseAmount', '')
+        ->assertSet('expenseComment', '')
+        ->set('expenseCategoryId', $rent->id)
+        ->set('expenseAmount', '1500')
+        ->call('saveExpense')
+        ->assertHasNoErrors()
+        ->assertNoRedirect()
+        ->assertSee('Ведущий · Оплата ведущему')
+        ->assertSee('Аренда зала');
+
+    expect(Expense::count())->toBe(2);
+    expect($game->expenses()->whereDate('spent_on', '2026-10-13')->count())->toBe(2);
+    expect((float) $game->fresh()->actual_expenses)->toBe(4000.0);
+});
+
 test('weekly profit subtracts fixed and variable expenses of the week', function () {
     $game = expensesGame('2026-10-13 19:00:00');
     $host = ExpenseCategory::create(['group' => ExpenseCategory::GROUP_GAME, 'name' => 'Ведущий']);
