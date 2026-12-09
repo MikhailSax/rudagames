@@ -6,7 +6,9 @@ use App\Models\ClientMessage;
 use App\Models\Product;
 use App\Models\Team;
 use App\Services\ClientCommunications\ClientOutbox;
+use App\Support\RussianPhone;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Computed;
@@ -46,7 +48,7 @@ class BulkOutreach extends Component
 
     public function updated(string $property): void
     {
-        if (in_array($property, ['lifecycleFilter', 'activityFilter', 'favoriteProductFilter', 'channel'], true)) {
+        if (in_array($property, ['lifecycleFilter', 'activityFilter', 'favoriteProductFilter'], true)) {
             $this->selected = [];
             $this->resetPage();
         }
@@ -67,20 +69,43 @@ class BulkOutreach extends Component
     #[Computed]
     public function selectedCount(): int
     {
-        if ($this->selected === []) {
-            return 0;
+        return $this->selectedTeams->filter($this->canSendTo(...))->count();
+    }
+
+    #[Computed]
+    public function selectedPhoneList(): string
+    {
+        return $this->selectedTeams->map($this->phoneFor(...))->filter()->unique()->implode(',');
+    }
+
+    #[Computed]
+    public function selectedTeams(): Collection
+    {
+        $teams = new Collection;
+        foreach ($this->selectedTeamBatches() as $batch) {
+            $teams->push(...$batch);
         }
 
-        return $this->baseQuery()->whereKey(array_keys($this->selected))->get()->filter(
-            fn (Team $team) => $this->selected[$team->id] === $team->captain_participant_id && $this->reason($team) === null
-        )->count();
+        return $teams->sortBy([['current_name', 'asc'], ['id', 'asc']]);
+    }
+
+    public function phoneFor(Team $team): ?string
+    {
+        return RussianPhone::international($team->phone)
+            ?? RussianPhone::international($team->captainParticipant?->phone);
     }
 
     public function reason(Team $team): ?string
     {
-        return $team->captainParticipant === null
-            ? 'У команды нет связанного капитана'
-            : app(ClientOutbox::class)->problem($team->captainParticipant, 'campaign');
+        $captain = $team->captainParticipant;
+        if ($captain === null) {
+            return 'У команды нет связанного капитана';
+        }
+        if ($this->channel !== '' && $captain->provider->value !== $this->channel) {
+            return 'У капитана другой мессенджер';
+        }
+
+        return app(ClientOutbox::class)->problem($captain, 'campaign');
     }
 
     public function toggle(int $id): void
@@ -88,16 +113,13 @@ class BulkOutreach extends Component
         if ($this->queuedCount !== null) {
             return;
         }
-        if (isset($this->selected[$id])) {
+        if (array_key_exists($id, $this->selected)) {
             unset($this->selected[$id]);
 
             return;
         }
 
-        $team = $this->baseQuery()->findOrFail($id);
-        if ($this->reason($team) === null) {
-            $this->selected[$id] = $team->captain_participant_id;
-        }
+        $this->selectTeam($this->baseQuery()->findOrFail($id));
     }
 
     public function selectAll(): void
@@ -109,9 +131,7 @@ class BulkOutreach extends Component
         $this->selected = [];
         $this->baseQuery()->chunkById(250, function ($teams): void {
             foreach ($teams as $team) {
-                if ($this->reason($team) === null) {
-                    $this->selected[$team->id] = $team->captain_participant_id;
-                }
+                $this->selectTeam($team);
             }
         });
     }
@@ -137,9 +157,9 @@ class BulkOutreach extends Component
 
         $this->queuedCount = DB::transaction(function (): int {
             $count = 0;
-            $this->baseQuery()->whereKey(array_keys($this->selected))->chunkById(250, function ($teams) use (&$count): void {
+            foreach ($this->selectedTeamBatches() as $teams) {
                 foreach ($teams as $team) {
-                    if ($this->selected[$team->id] !== $team->captain_participant_id || $this->reason($team) !== null) {
+                    if (! $this->canSendTo($team)) {
                         continue;
                     }
 
@@ -155,7 +175,7 @@ class BulkOutreach extends Component
                     );
                     $count++;
                 }
-            });
+            }
 
             return $count;
         }, attempts: 3);
@@ -167,13 +187,35 @@ class BulkOutreach extends Component
         $this->campaign = (string) Str::uuid();
     }
 
+    private function selectTeam(Team $team): void
+    {
+        if ($this->phoneFor($team) !== null || $this->reason($team) === null) {
+            $this->selected[$team->id] = $team->captain_participant_id;
+        }
+    }
+
+    private function canSendTo(Team $team): bool
+    {
+        return $this->selected[$team->id] === $team->captain_participant_id && $this->reason($team) === null;
+    }
+
+    /** @return iterable<Collection<int, Team>> */
+    private function selectedTeamBatches(): iterable
+    {
+        $ids = array_keys($this->selected);
+        sort($ids, SORT_NUMERIC);
+
+        foreach (array_chunk($ids, 250) as $batch) {
+            yield $this->baseQuery()->whereIn('teams.id', $batch)->orderBy('id')->get();
+        }
+    }
+
     private function baseQuery(): Builder
     {
         return Team::query()->active()->with('captainParticipant')
             ->when($this->lifecycleFilter !== '', fn (Builder $query) => $query->where('lifecycle_stage', $this->lifecycleFilter))
             ->when($this->activityFilter !== '', fn (Builder $query) => $query->where('activity_status', $this->activityFilter))
-            ->when($this->favoriteProductFilter !== '', fn (Builder $query) => $query->where('favorite_product_id', $this->favoriteProductFilter))
-            ->when($this->channel !== '', fn (Builder $query) => $query->whereHas('captainParticipant', fn (Builder $captain) => $captain->where('provider', $this->channel)));
+            ->when($this->favoriteProductFilter !== '', fn (Builder $query) => $query->where('favorite_product_id', $this->favoriteProductFilter));
     }
 
     public function render()

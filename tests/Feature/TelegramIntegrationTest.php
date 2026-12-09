@@ -190,3 +190,54 @@ test('a bulk campaign keeps the selected teams across pages and sends separately
     expect(ClientMessage::where('status', 'sent')->pluck('body')->sort()->values()->all())->toBe(['Привет, Альфа!', 'Привет, Ястреб!']);
     Http::assertSentCount(2);
 });
+
+test('outreach copies unique phones from selected teams across pages independently of the messenger channel', function () {
+    config([
+        'services.participant_oauth.telegram.client_id' => '123456',
+        'services.participant_notifications.telegram.bot_token' => '123456:example',
+        'services.participant_notifications.vk.group_id' => '123',
+        'services.participant_notifications.vk.group_token' => 'example',
+    ]);
+    $telegram = Participant::create([
+        'provider' => 'telegram', 'provider_subject' => 'copy-telegram', 'messenger_id' => '111', 'phone' => '79001110009',
+    ]);
+    $vk = Participant::create([
+        'provider' => 'vk', 'provider_subject' => 'copy-vk', 'messenger_id' => '222', 'phone' => '79001110002',
+    ]);
+    foreach ([$telegram, $vk] as $captain) {
+        $captain->forceFill(['notification_status' => Participant::ENABLED, 'marketing_consent_at' => now()])->save();
+    }
+
+    $segment = ['lifecycle_stage' => 'ядро сообщества'];
+    $phoneOnly = Team::create($segment + ['current_name' => 'A', 'phone' => '8 (900) 111-00-01']);
+    $telegram->teams()->create($segment + ['current_name' => 'B', 'phone' => '79001110001']);
+    $smsCaptain = Participant::create([
+        'provider' => 'telegram', 'provider_subject' => 'copy-phone-only', 'phone' => '79001110001',
+    ]);
+    foreach (range(1, 23) as $index) {
+        Team::create($segment + ['current_name' => 'C '.$index]);
+    }
+    $vkTeam = $vk->teams()->create($segment + ['current_name' => 'D']);
+    $excluded = Team::create($segment + ['current_name' => 'Z', 'phone' => '79001110003']);
+    foreach (range(1, 520) as $index) {
+        $smsCaptain->teams()->create($segment + ['current_name' => 'ZZ '.$index]);
+    }
+    Team::create(['current_name' => 'Вне сегмента', 'phone' => '79001110004']);
+
+    Livewire::actingAs(User::factory()->create())->test(BulkOutreach::class)
+        ->set('lifecycleFilter', 'ядро сообщества')
+        ->assertSee('Скопировать все номера')->assertSeeHtml('></textarea>')
+        ->assertSee('+79001110001')->assertDontSee('+79001110009')
+        ->call('toggle', $phoneOnly->id)->assertSeeHtml('>+79001110001</textarea>')
+        ->call('toggle', $phoneOnly->id)->assertSeeHtml('></textarea>')
+        ->call('selectAll')->call('setPage', 2)
+        ->assertSeeHtml('>+79001110001,+79001110002,+79001110003</textarea>')
+        ->call('toggle', $excluded->id)->set('channel', 'telegram')
+        ->assertSeeHtml('>+79001110001,+79001110002</textarea>')->assertSee('У капитана другой мессенджер')
+        ->set('channel', 'vk')->assertSeeHtml('>+79001110001,+79001110002</textarea>')
+        ->set('messageText', 'Привет, {team}!')->call('send')
+        ->assertHasNoErrors()->assertSet('queuedCount', 1)
+        ->assertSeeHtml('>+79001110001,+79001110002</textarea>');
+
+    expect(ClientMessage::where('kind', 'campaign')->pluck('team_id')->all())->toBe([$vkTeam->id]);
+});

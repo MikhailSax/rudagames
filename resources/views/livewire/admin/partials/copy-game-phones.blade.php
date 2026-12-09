@@ -1,8 +1,13 @@
-@if ($phones !== '')
+@if ($phones !== '' || ($showWhenEmpty ?? false))
     <div x-data="{
         status: '',
         async copyPhones() {
             const field = this.$refs.phoneList
+
+            if (field.value === '') {
+                this.status = 'Среди отмеченных команд нет номеров для копирования.'
+                return
+            }
 
             if (navigator.clipboard?.writeText) {
                 try {
@@ -41,6 +46,7 @@
             icon="clipboard"
             x-ref="copyButton"
             x-on:click="copyPhones"
+            wire:loading.attr="disabled"
         >
             Скопировать все номера
         </flux:button>
