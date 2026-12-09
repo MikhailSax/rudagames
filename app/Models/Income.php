@@ -4,6 +4,8 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Доход сверх билетов из Руды: по конкретной игре (бар, доп. продажи и т.п.)
@@ -35,24 +37,39 @@ class Income extends Model
         'is_completed' => 'boolean',
     ];
 
-    protected static function booted(): void
+    public function save(array $options = []): bool
     {
-        static::saved(function (Income $income) {
-            self::syncGame($income->game_id);
-
-            if ($income->wasChanged('game_id')) {
-                self::syncGame($income->getOriginal('game_id'));
-            }
-        });
-
-        static::deleted(fn (Income $income) => self::syncGame($income->game_id));
+        return $this->updateWithGameRevenue(fn () => parent::save($options));
     }
 
-    private static function syncGame(?int $gameId): void
+    public function delete(): ?bool
     {
-        if ($gameId) {
-            Game::whereKey($gameId)->first()?->syncRevenueFromItems();
-        }
+        return $this->updateWithGameRevenue(fn () => parent::delete());
+    }
+
+    private function updateWithGameRevenue(callable $change): ?bool
+    {
+        return DB::transaction(function () use ($change): ?bool {
+            $originalGame = $this->getRawOriginal('game_id');
+            $ids = array_filter([$originalGame, $this->game_id]);
+            $games = Game::query()->whereKey($ids)->orderBy('id')->lockForUpdate()->get();
+
+            if ($this->exists) {
+                $current = self::query()->lockForUpdate()->findOrFail($this->id);
+                if ($current->game_id !== $originalGame) {
+                    throw ValidationException::withMessages(['game_id' => 'Привязка дохода уже изменена. Откройте запись заново.']);
+                }
+            }
+
+            $changed = $change();
+            if ($changed) {
+                foreach ($games as $game) {
+                    $game->syncRevenueFromItems();
+                }
+            }
+
+            return $changed;
+        });
     }
 
     /** @return BelongsTo<IncomeCategory, $this> */

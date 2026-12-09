@@ -96,7 +96,13 @@ class DeliverRegistrations
 
         RegistrationDelivery::query()->whereKey($delivery->id)->where('status', 'skipped')
             ->whereIn('last_error', ['event_cancelled', 'event_changed', 'scenario_disabled'])
-            ->update(['status' => 'pending', 'scheduled_for' => $due, 'next_attempt_at' => $due, 'last_error' => null]);
+            ->update(['status' => 'pending', 'scheduled_for' => $due, 'next_attempt_at' => $due, 'last_error' => null, 'message_text' => null]);
+
+        if ($scenario->event === MessageScenario::REMINDER && ! $delivery->scheduled_for?->equalTo($due)) {
+            RegistrationDelivery::query()->whereKey($delivery->id)->where('status', 'pending')
+                ->where(fn (Builder $query) => $query->whereNull('scheduled_for')->orWhere('scheduled_for', '!=', $due))
+                ->update(['scheduled_for' => $due, 'next_attempt_at' => $due, 'message_text' => null]);
+        }
     }
 
     private function eventKey(GameRegistration $registration, MessageScenario $scenario, Participant $recipient): string

@@ -60,6 +60,27 @@ beforeEach(function () {
     Http::preventStrayRequests();
 });
 
+it('includes the first second of the launch date and excludes cancelled games', function () {
+    $captain = feedbackPlayer('101');
+    $this->actingAs($captain, 'participant')->post(route('play.teams.store'), ['name' => 'Компас']);
+    $team = $captain->teams()->sole();
+    $older = feedbackGame($team, 'Секунда до запуска', '2027-01-01 23:59:59');
+    $first = feedbackGame($team, 'Ровно в момент запуска', '2027-01-02 00:00:00');
+    $later = feedbackGame($team, 'Секунда после запуска', '2027-01-02 00:00:01');
+    $cancelled = feedbackGame($team, 'Отменённая игра', '2027-01-02 00:00:02');
+    $this->travelTo(Carbon::parse('2027-01-02 10:00:00', 'Asia/Irkutsk'));
+    foreach ([$older, $first, $later, $cancelled] as $entry) {
+        app(AttendanceReport::class)->confirm($entry->game, [$entry->id]);
+    }
+    $cancelled->game->update(['cancelled_at' => now()]);
+
+    $history = route('play.account', ['section' => 'played']);
+    $this->get($history)->assertOk()->assertSeeText($first->game->name)->assertSeeText($later->game->name)
+        ->assertDontSeeText($older->game->name)->assertDontSeeText($cancelled->game->name);
+    config()->set('games.feedback_starts_at', null);
+    $this->get($history)->assertOk()->assertDontSeeText($first->game->name)->assertDontSeeText($later->game->name);
+});
+
 it('keeps confirmed games from membership periods after leaving and excludes games outside those periods', function () {
     $captain = feedbackPlayer('101');
     $member = feedbackPlayer('102');

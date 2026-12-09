@@ -13,7 +13,7 @@
     @if ($this->websiteRegistrations->isEmpty())
         <flux:text variant="subtle">Заявок с сайта пока нет.</flux:text>
     @else
-        <flux:table>
+        <flux:table container:class="min-w-0 max-w-full [&>ui-table-scroll-area]:relative [&>ui-table-scroll-area]:block">
             <flux:table.columns>
                 <flux:table.column>Команда</flux:table.column>
                 <flux:table.column>Игроков</flux:table.column>

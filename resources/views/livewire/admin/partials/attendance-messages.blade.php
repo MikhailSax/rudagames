@@ -4,7 +4,8 @@
             <flux:heading size="lg">Итоговый отчёт и сообщения после игры</flux:heading>
             <flux:text>{{ $game->report_ready_at ? 'Отчёт подтверждён '.$game->report_ready_at->copy()->setTimezone(config('games.timezone'))->format('d.m.Y H:i') : 'Итоговый отчёт ещё не подтверждён.' }}</flux:text>
         </div>
-        <flux:button size="sm" wire:click="confirmAttendance" wire:confirm="Подтвердить численность команд из списка участников игры? Ноль игроков означает неявку.">
+        <flux:button size="sm" class="h-auto! min-h-8 max-w-full py-1.5 whitespace-normal!" wire:click="confirmAttendance"
+            wire:confirm="Подтвердить численность команд из списка участников игры? Ноль игроков означает неявку.">
             {{ $game->report_ready_at ? 'Подтвердить обновлённый отчёт' : 'Подтвердить отчёт' }}
         </flux:button>
     </div>
@@ -35,7 +36,8 @@
         @if ($this->reportRows->contains(fn ($row) => $row->players_count > 0))
             <div class="flex flex-wrap gap-2">
                 @foreach ($this->afterGameScenarios as $scenario)
-                    <flux:button size="sm" wire:click="queueAfterGame({{ $scenario->id }})" wire:confirm="Поставить пропущенные сообщения по этому сценарию в очередь?">
+                    <flux:button size="sm" class="h-auto! min-h-8 max-w-full py-1.5 whitespace-normal! wrap-anywhere"
+                        wire:click="queueAfterGame({{ $scenario->id }})" wire:confirm="Поставить пропущенные сообщения по этому сценарию в очередь?">
                         Отправить пропущенное · {{ $scenario->name }}
                     </flux:button>
                 @endforeach

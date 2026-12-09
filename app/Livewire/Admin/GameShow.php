@@ -41,6 +41,12 @@ class GameShow extends Component
 
     public string $played_at = '';
 
+    #[Locked]
+    public ?string $originalPlayedAt = null;
+
+    #[Locked]
+    public ?string $reviewPlayedAt = null;
+
     public ?int $venue_id = null;
 
     public string $cost = '';
@@ -75,6 +81,8 @@ class GameShow extends Component
     public function mount(): void
     {
         $this->game->load(['product', 'category', 'venueRecord']);
+        $review = request()->query('review_played_at');
+        $this->reviewPlayedAt = is_string($review) ? $review : null;
         $this->fillEditForm();
         $this->fillFinanceForm();
     }
@@ -333,6 +341,18 @@ class GameShow extends Component
         $this->modal('edit-game')->show();
     }
 
+    public function openDateReview(): void
+    {
+        if ($this->reviewPlayedAt !== $this->game->fresh()?->played_at->toDateTimeString()) {
+            $this->addError('date_review', 'Дата игры изменилась после сверки. Проверьте текущее время в карточке.');
+
+            return;
+        }
+
+        $this->openEdit();
+        $this->originalPlayedAt = $this->reviewPlayedAt;
+    }
+
     public function saveEdit(): void
     {
         $this->validate([
@@ -348,7 +368,7 @@ class GameShow extends Component
 
         $venue = $this->venue_id === null ? null : Venue::findOrFail($this->venue_id);
 
-        $this->game->update([
+        $this->game->updateSchedule([
             'product_id' => $this->product_id,
             'category_id' => $this->category_id,
             'name' => $this->name,
@@ -356,7 +376,7 @@ class GameShow extends Component
             'venue_id' => $venue?->id,
             'venue' => $venue->name ?? $this->game->venue,
             'cost' => $this->cost !== '' ? $this->cost : null,
-        ]);
+        ], $this->originalPlayedAt);
 
         $this->game->refresh()->load(['product', 'category', 'venueRecord']);
         $this->modal('edit-game')->close();
@@ -382,10 +402,10 @@ class GameShow extends Component
             'actual_expenses' => $expensesItemized ? 'nullable' : 'required|numeric|min:0',
         ]);
 
-        $this->game->update(array_merge(
-            $revenueItemized ? [] : ['actual_revenue' => $this->actual_revenue],
-            $expensesItemized ? [] : ['actual_expenses' => $this->actual_expenses],
-        ));
+        $this->game->saveFinances(
+            $revenueItemized ? null : $this->actual_revenue,
+            $expensesItemized ? null : $this->actual_expenses,
+        );
 
         $this->game->refresh();
         $this->modal('finance-form')->close();
@@ -485,43 +505,46 @@ class GameShow extends Component
             'addRevenue' => 'выручка',
         ]);
 
-        if (GameParticipation::where('game_id', $this->game->id)->where('team_id', $this->addTeamId)->exists()) {
-            $this->addError('addTeamId', 'Эта команда уже есть в игре.');
+        $created = DB::transaction(function (): bool {
+            $game = Game::query()->lockForUpdate()->findOrFail($this->game->id);
+            if ($game->participations()->where('team_id', $this->addTeamId)->exists()) {
+                $this->addError('addTeamId', 'Эта команда уже есть в игре.');
 
-            return;
+                return false;
+            }
+
+            $team = Team::query()->when($game->isUpcoming(), fn ($query) => $query->active())->findOrFail($this->addTeamId);
+            $game->participations()->create([
+                'team_id' => $team->id,
+                'team_name_at_time' => $team->current_name,
+                'players_count' => (int) $this->addPlayersCount,
+                'revenue' => $this->addRevenue,
+            ]);
+            $game->syncRevenueFromItems();
+
+            return true;
+        }, attempts: 3);
+
+        if ($created) {
+            $this->refreshRoster();
+            $this->modal('add-team')->close();
         }
-
-        $team = Team::query()->when($this->game->isUpcoming(), fn ($query) => $query->active())->findOrFail($this->addTeamId);
-
-        GameParticipation::create([
-            'game_id' => $this->game->id,
-            'team_id' => $team->id,
-            'team_name_at_time' => $team->current_name,
-            'players_count' => (int) $this->addPlayersCount,
-            'revenue' => $this->addRevenue,
-        ]);
-
-        $this->afterRosterChange();
-        $this->modal('add-team')->close();
     }
 
     public function removeParticipation(int $participationId): void
     {
-        GameParticipation::where('game_id', $this->game->id)->whereKey($participationId)->delete();
+        DB::transaction(function () use ($participationId): void {
+            $game = Game::query()->lockForUpdate()->findOrFail($this->game->id);
+            if ($game->participations()->whereKey($participationId)->delete()) {
+                $game->syncRevenueFromItems();
+            }
+        }, attempts: 3);
 
-        $this->afterRosterChange();
+        $this->refreshRoster();
     }
 
-    // Выручка игры считается по билетам — пересчитываем после изменения состава
-    private function afterRosterChange(): void
+    private function refreshRoster(): void
     {
-        if ($this->game->hasItemizedRevenue()) {
-            $this->game->syncRevenueFromItems();
-        } else {
-            // Убрали последнюю команду: билетов больше нет, а выручка была посчитана по ним
-            $this->game->update(['actual_revenue' => null]);
-        }
-
         $this->game->refresh();
         unset($this->participations, $this->participationPhoneList, $this->teamOptions, $this->revenueItemized);
     }
@@ -552,7 +575,8 @@ class GameShow extends Component
         $this->product_id = $this->game->product_id;
         $this->category_id = $this->game->category_id;
         $this->name = $this->game->name;
-        $this->played_at = $this->game->played_at->format('Y-m-d\TH:i');
+        $this->played_at = $this->game->played_at->format('Y-m-d\TH:i:s');
+        $this->originalPlayedAt = $this->game->played_at->toDateTimeString();
         $this->venue_id = $this->game->venue_id;
         $this->cost = $this->game->cost !== null ? (string) $this->game->cost : '';
     }

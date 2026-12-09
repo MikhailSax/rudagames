@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class Game extends Model
 {
@@ -36,9 +37,32 @@ class Game extends Model
         'cancelled_at' => 'datetime',
         'cost' => 'decimal:2',
         'actual_revenue' => 'decimal:2',
+        'manual_revenue' => 'decimal:2',
+        'unverified_revenue' => 'decimal:2',
         'actual_expenses' => 'decimal:2',
         'report_ready_at' => 'datetime',
     ];
+
+    /** @param array<string, mixed> $attributes */
+    public function updateSchedule(array $attributes, ?string $expectedStart): void
+    {
+        DB::transaction(function () use ($attributes, $expectedStart): void {
+            $game = self::query()->lockForUpdate()->findOrFail($this->id);
+            if ($game->played_at->toDateTimeString() !== $expectedStart) {
+                throw ValidationException::withMessages([
+                    'played_at' => 'Дата игры уже изменена. Откройте форму заново и проверьте текущее время.',
+                ]);
+            }
+
+            $game->update($attributes);
+            if ($game->wasChanged('played_at')) {
+                RegistrationDelivery::query()->where('type', RegistrationDelivery::REMINDER)
+                    ->whereIn('status', ['pending', 'blocked'])
+                    ->whereHas('registration', fn ($query) => $query->where('game_id', $game->id))
+                    ->update(['message_text' => null]);
+            }
+        }, attempts: 3);
+    }
 
     /** @return BelongsTo<Venue, $this> */
     public function venueRecord(): BelongsTo
@@ -141,6 +165,7 @@ class Game extends Model
         return $this->belongsTo(GameCategory::class, 'category_id');
     }
 
+    /** @return HasMany<GameParticipation, $this> */
     public function participations(): HasMany
     {
         return $this->hasMany(GameParticipation::class);
@@ -169,6 +194,7 @@ class Game extends Model
         $this->update(['actual_expenses' => $hasItems ? $this->expenses()->sum('amount') : null]);
     }
 
+    /** @return HasMany<Income, $this> */
     public function incomes(): HasMany
     {
         return $this->hasMany(Income::class);
@@ -177,22 +203,37 @@ class Game extends Model
     /** Выручка игры складывается из билетов (участия из Руды) и доп. доходов по игре. */
     public function hasItemizedRevenue(): bool
     {
-        return $this->participations()->exists() || $this->incomes()->exists();
+        return (isset($this->participations_count) ? $this->participations_count > 0 : $this->participations()->exists())
+            || ($this->incomes_exists ?? $this->incomes()->exists());
     }
 
-    /**
-     * actual_revenue = билеты (сумма выручки команд) + доходы, привязанные к игре.
-     * Если ни того, ни другого нет — оставляем то, что внесено вручную.
-     */
+    public function hasUnverifiedRevenue(): bool
+    {
+        return $this->unverified_revenue !== null && $this->manual_revenue === null && ! $this->hasItemizedRevenue();
+    }
+
+    /** Recalculate while holding the game lock in the transaction that changed the items. */
     public function syncRevenueFromItems(): void
     {
-        if (! $this->hasItemizedRevenue()) {
-            return;
-        }
+        $tickets = $this->participations()->lockForUpdate()->pluck('revenue');
+        $incomes = $this->incomes()->lockForUpdate()->pluck('amount');
+        $this->update(['actual_revenue' => $tickets->isNotEmpty() || $incomes->isNotEmpty()
+            ? $tickets->sum() + $incomes->sum()
+            : ($this->manual_revenue ?? $this->unverified_revenue)]);
+    }
 
-        $this->update([
-            'actual_revenue' => (float) $this->participations()->sum('revenue') + (float) $this->incomes()->sum('amount'),
-        ]);
+    public function saveFinances(?string $revenue, ?string $expenses): void
+    {
+        DB::transaction(function () use ($revenue, $expenses): void {
+            $game = self::query()->lockForUpdate()->findOrFail($this->id);
+            if ($revenue !== null && ! $game->hasItemizedRevenue()) {
+                $game->forceFill(['manual_revenue' => $revenue, 'actual_revenue' => $revenue, 'unverified_revenue' => null]);
+            }
+            if ($expenses !== null && ! $game->expenses()->exists()) {
+                $game->actual_expenses = $expenses;
+            }
+            $game->save();
+        }, attempts: 3);
     }
 
     // Модуль 2: прибыль после ручного внесения выручки/расходов

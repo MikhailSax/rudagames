@@ -41,6 +41,9 @@ class GamesCrud extends Component
 
     public string $played_at = '';
 
+    #[Locked]
+    public ?string $originalPlayedAt = null;
+
     public ?int $venue_id = null;
 
     public ?string $legacyVenue = null;
@@ -69,6 +72,7 @@ class GamesCrud extends Component
         return Game::query()
             ->with(['product', 'category', 'venueRecord'])
             ->withCount(['participations', 'expenses', 'websiteRegistrations'])
+            ->withExists('incomes')
             ->withAvg('participations', 'players_count')
             ->when($this->search !== '', fn ($q) => $q->where('name', 'like', "%{$this->search}%"))
             ->when($this->productFilter, fn ($q) => $q->where('product_id', $this->productFilter))
@@ -138,7 +142,8 @@ class GamesCrud extends Component
         $this->product_id = $game->product_id;
         $this->category_id = $game->category_id;
         $this->name = $game->name;
-        $this->played_at = $game->played_at->format('Y-m-d\TH:i');
+        $this->played_at = $game->played_at->format('Y-m-d\TH:i:s');
+        $this->originalPlayedAt = $game->played_at->toDateTimeString();
         $this->venue_id = $game->venue_id;
         $this->legacyVenue = $game->venueName();
         $this->cost = $game->cost !== null ? (string) $game->cost : '';
@@ -174,7 +179,11 @@ class GamesCrud extends Component
             'cost' => $this->cost !== '' ? $this->cost : null,
         ];
 
-        $game->fill($data)->save();
+        if ($game->exists) {
+            $game->updateSchedule($data, $this->originalPlayedAt);
+        } else {
+            $game->fill($data)->save();
+        }
 
         $this->modal('game-form')->close();
         $this->resetForm();
@@ -209,10 +218,10 @@ class GamesCrud extends Component
         ]);
 
         // Выручка и расходы, внесённые по статьям, считаются сами — их здесь не перезаписываем
-        Game::findOrFail($this->financeGameId)->update(array_merge(
-            $this->revenueItemized ? [] : ['actual_revenue' => $this->actual_revenue],
-            $this->financeItemized ? [] : ['actual_expenses' => $this->actual_expenses],
-        ));
+        Game::findOrFail($this->financeGameId)->saveFinances(
+            $this->revenueItemized ? null : $this->actual_revenue,
+            $this->financeItemized ? null : $this->actual_expenses,
+        );
 
         $this->modal('finance-form')->close();
     }
@@ -224,6 +233,7 @@ class GamesCrud extends Component
         $this->category_id = null;
         $this->name = '';
         $this->played_at = '';
+        $this->originalPlayedAt = null;
         $this->venue_id = null;
         $this->legacyVenue = null;
         $this->cost = '';

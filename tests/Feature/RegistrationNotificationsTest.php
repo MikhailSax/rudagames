@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\PublicGameController;
 use App\Models\GameRegistration;
 use App\Models\Participant;
 use App\Models\RegistrationDelivery;
@@ -18,6 +19,25 @@ beforeEach(function () {
         'services.participant_notifications.vk.callback_confirmation' => 'confirmation-example',
     ]);
     Http::preventStrayRequests();
+});
+
+it('returns from onboarding to every account tab and saves the separate announcements choice', function (string $section, bool $allow) {
+    $player = Participant::create(['provider' => 'telegram', 'provider_subject' => 'ready-account', 'messenger_id' => '501']);
+    $player->forceFill(['chat_allowed_at' => now()])->save();
+    $target = route('play.account', ['section' => $section]);
+    $this->actingAs($player, 'participant')->get($target)->assertSeeHtml('name="section" value="'.$section.'"');
+    $this->post(route('play.notifications.onboarding'), ['decision' => $allow ? 'allow' : 'decline', 'section' => $section, 'marketing' => false])
+        ->assertRedirect($target);
+    expect($player->fresh()->notification_status)->toBe($allow ? Participant::ENABLED : Participant::DISABLED)
+        ->and($player->fresh()->marketing_consent_at)->toBeNull();
+    $this->actingAs($player->fresh(), 'participant')->get($target)->assertOk()->assertDontSeeText('Получать сообщения об играх?');
+})->with(array_keys(PublicGameController::ACCOUNT_SECTIONS))->with([true, false]);
+
+it('falls back to the games tab for an unknown onboarding section', function () {
+    $player = Participant::create(['provider' => 'vk', 'provider_subject' => '509']);
+    $this->actingAs($player, 'participant')->post(route('play.notifications.onboarding'), ['decision' => 'decline', 'section' => 'https://example.test'])
+        ->assertRedirect(route('play.account', ['section' => 'games']));
+    expect($player->fresh()->notification_status)->toBe(Participant::DISABLED);
 });
 
 it('offers a checked announcements option once and keeps a refusal even if the chat later opens', function () {
@@ -86,8 +106,11 @@ it('opens Telegram to finish a saved choice and enables messages when Telegram g
         'services.participant_notifications.telegram.bot_username' => 'quiz_test_bot',
     ]);
     $captain = Participant::create(['provider' => 'telegram', 'provider_subject' => 'tg-pending', 'messenger_id' => '456']);
-    $response = $this->actingAs($captain, 'participant')->post(route('play.notifications.onboarding'), ['decision' => 'allow']);
-    expect($response->headers->get('Location'))->toStartWith('https://t.me/quiz_test_bot?start=play_');
+    $account = route('play.account', ['section' => 'games']);
+    $this->actingAs($captain, 'participant')->post(route('play.notifications.onboarding'), ['decision' => 'allow'])
+        ->assertRedirect($account);
+    expect(session('play_telegram_link'))->toStartWith('https://t.me/quiz_test_bot?start=play_');
+    $this->get($account)->assertSeeText('Откройте Telegram и нажмите «Запустить»');
     expect($captain->refresh()->notification_status)->toBe(Participant::AWAITING_CHANNEL);
     $this->postJson(route('telegram.webhook'), ['message' => [
         'chat' => ['id' => 456, 'type' => 'private'], 'from' => ['id' => 456], 'write_access_allowed' => ['from_request' => true],

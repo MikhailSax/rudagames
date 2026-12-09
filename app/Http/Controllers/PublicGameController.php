@@ -18,6 +18,13 @@ use Illuminate\View\View;
 
 class PublicGameController
 {
+    public const ACCOUNT_SECTIONS = [
+        'games' => 'Игры',
+        'played' => 'Сыгранные игры',
+        'teams' => 'Мои команды',
+        'profile' => 'Персональные данные',
+    ];
+
     public function index(): View|RedirectResponse
     {
         if (Auth::guard('web')->check()) {
@@ -57,7 +64,8 @@ class PublicGameController
         }
 
         $section = $request->query('section', 'games');
-        abort_unless(in_array($section, ['games', 'played', 'teams', 'profile'], true), 404);
+        $sections = self::ACCOUNT_SECTIONS;
+        abort_unless(is_string($section) && isset($sections[$section]), 404);
         $played = $section === 'played' ? $playedGames->forPlayer($participant)->with('game.venueRecord')
             ->orderByDesc('games.played_at')->orderByDesc('game_participations.id')->simplePaginate(15)->withQueryString() : null;
         $games = $section === 'games' ? $this->upcomingGames() : collect();
@@ -94,7 +102,7 @@ class PublicGameController
             ? $this->publicGames()->upcoming()->whereNull('cancelled_at')->find($request->integer('game')) : null;
 
         return response()->view('public-games.account', compact('participant', 'section', 'games', 'activeRegistrations', 'history', 'teams',
-            'teamNameCounts', 'returnGame', 'accessRequests', 'joinRequests', 'matchingTeams', 'pendingJoinCount', 'played'))
+            'teamNameCounts', 'returnGame', 'accessRequests', 'joinRequests', 'matchingTeams', 'pendingJoinCount', 'played', 'sections'))
             ->header('Cache-Control', 'private, no-store');
     }
 

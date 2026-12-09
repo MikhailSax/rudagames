@@ -56,13 +56,16 @@ class ParticipantNotificationController
         $data = $request->validate([
             'decision' => 'required|in:allow,decline',
             'marketing' => 'sometimes|boolean',
-            'section' => 'nullable|in:games,teams,profile',
             'game_id' => 'nullable|integer',
         ]);
+        $section = $request->input('section');
+        if ($section !== null && (! is_string($section) || ! isset(PublicGameController::ACCOUNT_SECTIONS[$section]))) {
+            $section = 'games';
+        }
         $gameId = isset($data['game_id']) ? Game::query()->whereKey($data['game_id'])->value('id') : null;
-        $target = ! isset($data['section']) && $gameId !== null
+        $target = $section === null && $gameId !== null
             ? redirect()->route('games.show', $gameId)
-            : redirect()->route('play.account', ['section' => $data['section'] ?? 'games', 'game' => $gameId]);
+            : redirect()->route('play.account', ['section' => $section ?? 'games', 'game' => $gameId]);
 
         return DB::transaction(function () use ($participant, $channel, $data, $target): RedirectResponse {
             $locked = Participant::query()->lockForUpdate()->findOrFail($participant->id);
@@ -85,7 +88,12 @@ class ParticipantNotificationController
                 'notification_status_at' => now('UTC'),
             ])->save();
 
-            return $this->connectionResponse($target, $locked->provider, $channel->connect($locked));
+            $link = $channel->connect($locked);
+            if ($link !== null && $locked->provider === Provider::Telegram) {
+                return $target->with('play_telegram_link', $link['url']);
+            }
+
+            return $this->connectionResponse($target, $locked->provider, $link);
         }, attempts: 3);
     }
 

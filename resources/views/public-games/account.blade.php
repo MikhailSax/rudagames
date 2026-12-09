@@ -16,7 +16,7 @@
     </div>
 
     <nav aria-label="Разделы кабинета" class="mt-6 flex flex-wrap gap-2 border-b border-slate-200 pb-4">
-        @foreach (['games' => 'Игры', 'played' => 'Сыгранные игры', 'teams' => 'Мои команды', 'profile' => 'Персональные данные'] as $tab => $label)
+        @foreach ($sections as $tab => $label)
             <a href="{{ route('play.account', ['section' => $tab]) }}" @if ($section === $tab) aria-current="page" @endif
                 @class(['inline-flex min-h-11 items-center gap-2 rounded-lg px-4 font-semibold', 'bg-violet-700 text-white' => $section === $tab, 'text-violet-800 hover:bg-violet-50' => $section !== $tab])>
                 {{ $label }}

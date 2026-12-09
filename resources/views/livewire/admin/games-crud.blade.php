@@ -79,8 +79,14 @@
                     <flux:table.cell>
                         @if ($game->actual_revenue !== null)
                             <flux:text size="sm">
-                                Прибыль: {{ number_format($game->profit, 0, ',', ' ') }} ₽
+                                Выручка: {{ number_format($game->actual_revenue, 0, ',', ' ') }} ₽
                             </flux:text>
+                            <flux:text size="sm">
+                                Прибыль: {{ $game->profit !== null ? number_format($game->profit, 0, ',', ' ').' ₽' : '—' }}
+                            </flux:text>
+                            @if ($game->hasUnverifiedRevenue())
+                                <flux:badge color="amber" size="sm">Источник выручки не подтверждён</flux:badge>
+                            @endif
                             @if ($game->participations_count > 0)
                                 <flux:text size="sm" variant="subtle">
                                     Ср. чек: {{ number_format($game->actual_revenue / $game->participations_count, 0, ',', ' ') }} ₽
@@ -88,7 +94,7 @@
                                 </flux:text>
                             @endif
                         @else
-                            <flux:badge color="amber" size="sm">не внесены</flux:badge>
+                            <flux:badge color="amber" size="sm">Выручка не внесена</flux:badge>
                         @endif
 
                         {{-- Доходы и расходы по игре сдаются после каждой отыгранной игры --}}
@@ -160,7 +166,7 @@
 
                 <flux:input wire:model="name" label="Название игры" class="sm:col-span-2" />
 
-                <flux:input wire:model="played_at" label="Дата и время" type="datetime-local" />
+                <flux:input wire:model="played_at" label="Дата и время" type="datetime-local" step="1" />
                 @include('livewire.admin.partials.venue-select', ['venueRequired' => $editingId === null, 'venueFallback' => $legacyVenue])
 
                 <flux:input wire:model="cost" label="Стоимость участия, ₽" type="number" step="0.01" />

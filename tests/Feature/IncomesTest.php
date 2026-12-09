@@ -36,6 +36,35 @@ function incomesParticipation(Game $game, float $revenue): void
     ]);
 }
 
+test('moving and deleting the last income restores the correct revenue source and period profit', function () {
+    $a = incomesGame();
+    $b = incomesGame();
+    $b->saveFinances('0', '200');
+    $a->saveFinances('700', '100');
+    $category = IncomeCategory::create(['name' => 'Бар', 'group' => IncomeCategory::GROUP_GAME]);
+    $item = $a->incomes()->create(['income_category_id' => $category->id, 'amount' => 1200, 'received_on' => '2026-10-13']);
+    expect($a->fresh()->actual_revenue)->toBe('1200.00');
+    $item->update(['game_id' => $b->id]);
+    expect($a->fresh()->actual_revenue)->toBe('700.00')->and($b->fresh()->actual_revenue)->toBe('1200.00');
+    $item->delete();
+    expect($b->fresh()->actual_revenue)->toBe('0.00')->and($b->fresh()->profit)->toBe(-200.0);
+
+    $empty = incomesGame();
+    $empty->saveFinances(null, '100');
+    $empty->incomes()->create(['income_category_id' => $category->id, 'amount' => 1200, 'received_on' => '2026-10-13'])->delete();
+    expect($empty->fresh()->actual_revenue)->toBeNull()->and($empty->fresh()->profit)->toBeNull();
+
+    $legacy = incomesGame();
+    $legacy->forceFill(['actual_revenue' => 900, 'unverified_revenue' => 900])->save();
+    $legacy->incomes()->create(['income_category_id' => $category->id, 'amount' => 1200, 'received_on' => '2026-10-13'])->delete();
+    expect($legacy->fresh()->actual_revenue)->toBe('900.00')->and($legacy->fresh()->hasUnverifiedRevenue())->toBeTrue();
+
+    $report = app(WeeklyReportService::class)->generateFor(Carbon::parse('2026-10-12'), Carbon::parse('2026-10-18')->endOfDay());
+    expect((float) $report->profit)->toBe(400.0);
+    Livewire::actingAs(User::factory()->create())->test(GameShow::class, ['game' => $legacy])
+        ->assertSeeText('Источник выручки не подтверждён');
+});
+
 test('incomes page: subcategories in both categories, an unlinked income', function () {
     $component = Livewire::actingAs(User::factory()->create())
         ->test(IncomesCrud::class, ['month' => '2026-10']);

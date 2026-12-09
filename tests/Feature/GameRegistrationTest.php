@@ -55,7 +55,8 @@ test('a participant can sign up from the cabinet, with validation and an idempot
         ->assertRedirect($show)->assertSessionHasErrors(['players_count', 'captain_name', 'captain_phone']);
 
     $another = $captain->teams()->create(['current_name' => 'Другая команда']);
-    $this->post($submit, captainForm($captain, ['participant_id' => 999, 'cancelled_at' => now()]))->assertRedirect($show);
+    $this->post($submit, captainForm($captain, ['participant_id' => 999, 'cancelled_at' => now(), 'captain_phone' => '+7 (901) 123-45-67']))
+        ->assertRedirect($show);
     $this->post($submit, captainForm($captain, ['players_count' => 10, 'team_id' => $another->id]))->assertRedirect($show);
     $this->assertDatabaseHas('game_registrations', [
         'participant_id' => $captain->id, 'game_id' => $game->id, 'team_name' => 'Команда Комета',

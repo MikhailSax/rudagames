@@ -3,6 +3,7 @@
 use App\Livewire\Admin\CommunicationDrafts;
 use App\Livewire\Admin\GameShow;
 use App\Models\Communication;
+use App\Models\ExpenseCategory;
 use App\Models\Game;
 use App\Models\GameCategory;
 use App\Models\Product;
@@ -107,6 +108,33 @@ test('editing a game persists changes', function () {
     expect($game->refresh()->name)->toBe('Новое название')
         ->and($game->venue_id)->toBe($venue->id)
         ->and($game->venue)->toBe('Новая площадка');
+});
+
+test('expense, venue and attendance updates preserve the game start until an explicit reschedule', function () {
+    $this->travelTo(new DateTimeImmutable('2027-01-05 12:00:00+08:00'));
+    $product = Product::create(['name' => 'Продукт']);
+    $category = $product->categories()->create(['name' => 'Категория']);
+    $attributes = ['name' => 'Игра', 'product_id' => $product->id, 'category_id' => $category->id];
+    $game = Game::create($attributes + ['played_at' => '2027-01-03 19:00:00']);
+    $sameName = Game::create($attributes + ['played_at' => '2027-01-04 19:00:45']);
+    $venue = Venue::create(['name' => 'Новая площадка']);
+    $expense = ExpenseCategory::create(['name' => 'Зал', 'group' => ExpenseCategory::GROUP_GAME]);
+    $card = Livewire::actingAs(User::factory()->create())->test(GameShow::class, ['game' => $game]);
+
+    $card->call('openExpense')->set('expenseCategoryId', $expense->id)->set('expenseAmount', '500')
+        ->call('saveExpense')->assertHasNoErrors()->assertSeeText('03.01.2027 19:00');
+    expect($game->fresh()->played_at->toDateTimeString())->toBe('2027-01-03 19:00:00');
+    $card->call('openEdit')->set('venue_id', $venue->id)->call('saveEdit')->assertHasNoErrors()->assertSeeText('03.01.2027 19:00');
+    expect($game->fresh()->played_at->toDateTimeString())->toBe('2027-01-03 19:00:00');
+    $card->call('confirmAttendance')->assertSeeText('Отчёт подтверждён.')->assertSeeText('03.01.2027 19:00');
+    expect($game->fresh()->played_at->toDateTimeString())->toBe('2027-01-03 19:00:00');
+
+    $staleForm = Livewire::test(GameShow::class, ['game' => $game])->call('openEdit');
+    $card->call('openEdit')->set('played_at', '2027-01-03T20:00')->call('saveEdit')->assertHasNoErrors()
+        ->assertSeeText('03.01.2027 20:00');
+    $staleForm->set('played_at', '2027-01-03T21:00')->call('saveEdit')->assertHasErrors('played_at');
+    expect($game->fresh()->played_at->toDateTimeString())->toBe('2027-01-03 20:00:00')
+        ->and($sameName->fresh()->played_at->toDateTimeString())->toBe('2027-01-04 19:00:45');
 });
 
 test('deleting a game redirects to the games list', function () {

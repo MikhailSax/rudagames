@@ -160,6 +160,7 @@ class RudaWebhookService
                 cost: $data['cost'] ?? null,
             );
 
+            $game = Game::query()->lockForUpdate()->findOrFail($game->id);
             $result = ['game_id' => $game->id, 'participations' => 0, 'teams_created' => 0, 'unmatched' => []];
             $reported = [];
 

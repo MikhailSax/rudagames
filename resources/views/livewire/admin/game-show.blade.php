@@ -1,13 +1,13 @@
 @use('App\Support\RussianPhone')
 
-<div class="flex flex-col gap-6">
-    <div class="flex items-center justify-between">
-        <div>
+<div class="flex min-w-0 max-w-full flex-col gap-6 wrap-anywhere">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="min-w-0">
             <flux:button as="a" href="{{ route('admin.games') }}" wire:navigate variant="ghost" size="sm" icon="arrow-left" class="mb-2">
                 К списку игр
             </flux:button>
             <flux:heading size="xl">{{ $game->name }}</flux:heading>
-            <div class="flex items-center gap-2 mt-1">
+            <div class="mt-1 flex flex-wrap items-center gap-2">
                 <flux:badge color="zinc" size="sm">{{ $game->product->name }}</flux:badge>
                 <flux:badge color="zinc" size="sm">{{ $game->category->name }}</flux:badge>
                 @if ($game->cancelled_at !== null)
@@ -20,7 +20,7 @@
             </div>
         </div>
 
-        <div class="flex gap-2">
+        <div class="flex flex-wrap gap-2">
             <flux:button variant="ghost" wire:click="openEdit">Изменить</flux:button>
             @if ($game->cancelled_at && $game->isUpcoming())
                 <flux:button variant="ghost" wire:click="restoreGame">Восстановить игру</flux:button>
@@ -33,11 +33,17 @@
         </div>
     </div>
 
+    @if ($reviewPlayedAt !== null)
+        <div x-init="$wire.openDateReview()">
+            <flux:error name="date_review" />
+        </div>
+    @endif
+
     @if ($game->cancelled_at)
         <flux:text>{{ $game->cancellation_reason === 'ruda' ? 'Игра отменена после удаления из расписания Руды.' : 'Игра отменена организатором.' }}</flux:text>
     @endif
 
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="grid grid-cols-1 gap-4 min-[400px]:grid-cols-2 lg:grid-cols-4">
         <flux:card class="space-y-1">
             <flux:text size="sm" variant="subtle">Дата и время</flux:text>
             <flux:heading size="lg">{{ $game->played_at->format('d.m.Y H:i') }}</flux:heading>
@@ -67,19 +73,21 @@
             </flux:button>
         </div>
 
-        @if ($game->actual_revenue !== null)
-            <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
+            <div class="grid grid-cols-2 gap-4 lg:grid-cols-5">
                 <div>
                     <flux:text size="sm" variant="subtle">Выручка</flux:text>
-                    <flux:heading size="lg">{{ number_format($game->actual_revenue, 0, ',', ' ') }} ₽</flux:heading>
+                    <flux:heading size="lg">{{ $game->actual_revenue !== null ? number_format($game->actual_revenue, 0, ',', ' ').' ₽' : 'Не внесено' }}</flux:heading>
+                    @if ($game->hasUnverifiedRevenue())
+                        <flux:text size="sm">Источник выручки не подтверждён</flux:text>
+                    @endif
                 </div>
                 <div>
                     <flux:text size="sm" variant="subtle">Расходы</flux:text>
-                    <flux:heading size="lg">{{ number_format($game->actual_expenses, 0, ',', ' ') }} ₽</flux:heading>
+                    <flux:heading size="lg">{{ $game->actual_expenses !== null ? number_format($game->actual_expenses, 0, ',', ' ').' ₽' : 'Не внесено' }}</flux:heading>
                 </div>
                 <div>
                     <flux:text size="sm" variant="subtle">Прибыль</flux:text>
-                    <flux:heading size="lg" class="text-green-600 dark:text-green-400">{{ number_format($game->profit, 0, ',', ' ') }} ₽</flux:heading>
+                    <flux:heading size="lg" class="text-green-600 dark:text-green-400">{{ $game->profit !== null ? number_format($game->profit, 0, ',', ' ').' ₽' : '—' }}</flux:heading>
                 </div>
                 <div>
                     <flux:text size="sm" variant="subtle">Средний чек</flux:text>
@@ -90,11 +98,6 @@
                     <flux:heading size="lg">{{ $this->avgTeamSize ?? '—' }}</flux:heading>
                 </div>
             </div>
-        @else
-            <flux:callout variant="warning" icon="exclamation-triangle">
-                <flux:callout.text>Финансы по этой игре ещё не внесены.</flux:callout.text>
-            </flux:callout>
-        @endif
 
         <div class="border-t border-zinc-100 dark:border-zinc-800 pt-3 space-y-2">
             <div class="flex items-center justify-between gap-2">
@@ -132,14 +135,14 @@
     </flux:card>
 
     <flux:card class="space-y-4">
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
             <flux:heading size="md">Команды, участвовавшие в игре</flux:heading>
             <flux:button size="sm" variant="ghost" icon="plus" wire:click="openAddTeam">
                 Добавить команду
             </flux:button>
         </div>
 
-        <flux:table>
+        <flux:table container:class="min-w-0 max-w-full [&>ui-table-scroll-area]:relative [&>ui-table-scroll-area]:block">
             <flux:table.columns>
                 <flux:table.column>Команда</flux:table.column>
                 <flux:table.column>Капитан</flux:table.column>
@@ -218,7 +221,7 @@
                 <flux:text size="sm" variant="subtle">Команды, записавшиеся на игру. В участники они попадут после того, как ведущий внесёт итоги в Руде.</flux:text>
             </div>
 
-            <flux:table>
+            <flux:table container:class="min-w-0 max-w-full [&>ui-table-scroll-area]:relative [&>ui-table-scroll-area]:block">
                 <flux:table.columns>
                     <flux:table.column>Команда</flux:table.column>
                     <flux:table.column>Капитан</flux:table.column>
@@ -279,7 +282,7 @@
 
                 <flux:input wire:model="name" label="Название игры" class="sm:col-span-2" />
 
-                <flux:input wire:model="played_at" label="Дата и время" type="datetime-local" />
+                <flux:input wire:model="played_at" label="Дата и время" type="datetime-local" step="1" />
                 @include('livewire.admin.partials.venue-select', ['venueRequired' => false, 'venueFallback' => $game->venueName()])
 
                 <flux:input wire:model="cost" label="Стоимость участия, ₽" type="number" step="0.01" />

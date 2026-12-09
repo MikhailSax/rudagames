@@ -33,7 +33,7 @@ test('outreach combines selected games with team filters and queues one message 
     $registered = $captain->teams()->create($sleeping + ['current_name' => 'Только заявка']);
     $first->websiteRegistrations()->create([
         'team_id' => $registered->id, 'participant_id' => $captain->id, 'team_name' => $registered->current_name,
-        'captain_name' => 'Капитан', 'captain_phone' => '+79001110009', 'players_count' => 4,
+        'captain_name' => 'Капитан', 'captain_phone' => '79001110009', 'players_count' => 4,
     ]);
 
     $attend = fn (Game $game, Team $team, int $players) => $game->participations()->create([
