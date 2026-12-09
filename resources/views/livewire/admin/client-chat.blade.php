@@ -36,7 +36,7 @@
                                 {{ \Illuminate\Support\Carbon::parse($item->message_time, 'UTC')->setTimezone(config('games.timezone'))->format('d.m.Y H:i') }}
                                 · {{ ['incoming' => 'Входящее', 'reply' => 'Ответ сотрудника', 'campaign' => 'Рассылка', 'confirmation' => 'Подтверждение записи', 'reminder' => 'Напоминание', 'after_game' => 'После игры', 'team_access' => 'Доступ к команде'][$item->kind] }}
                                 @unless ($incoming)
-                                    · {{ ['sent' => 'Принято мессенджером', 'pending' => 'В очереди', 'sending' => 'Отправляется', 'blocked' => 'Канал недоступен', 'unknown' => 'Результат не подтверждён', 'failed' => 'Ошибка отправки', 'skipped' => 'Пропущено'][$item->status] ?? $item->status }}
+                                    · {{ \App\Models\ClientMessage::STATUS_LABELS[$item->status] ?? $item->status }}
                                 @endunless
                             </p>
                             @if ($item->game)

@@ -17,6 +17,7 @@ class PlayedGames
         return filled($start) && $game->localStart()->toDateTimeString() >= $start;
     }
 
+    /** @return Builder<GameParticipation> */
     public function forPlayer(Participant $participant): Builder
     {
         return GameParticipation::query()->select('game_participations.*')
@@ -32,11 +33,28 @@ class PlayedGames
                 ->where('team_membership_periods.participant_id', $participant->id));
     }
 
+    /** @return Builder<Participant> */
     public function participants(Game $game, GameParticipation $row): Builder
     {
-        return Participant::query()->whereIn('id', TeamMembershipPeriod::query()
-            ->crossJoin('games')
-            ->where('games.id', $game->id)->where('team_id', $row->team_id)
-            ->duringGame()->select('participant_id'));
+        return Participant::query()->whereIn('id', $this->membershipAtGame($game)
+            ->where('team_id', $row->team_id)->select('participant_id'));
+    }
+
+    /** @return Builder<TeamMembershipPeriod> */
+    public function membershipAtGame(Game $game): Builder
+    {
+        return TeamMembershipPeriod::query()->crossJoin('games')->where('games.id', $game->id)->duringGame();
+    }
+
+    public function historyProblem(Game $game): ?string
+    {
+        return match (true) {
+            $game->cancelled_at !== null => 'Игра отменена.',
+            $game->isUpcoming() => 'Игра ещё не началась.',
+            blank(config('games.feedback_starts_at')) => 'Не указана дата включения истории и отзывов.',
+            ! $this->covers($game) => 'Игра прошла раньше даты включения истории и отзывов.',
+            $game->report_ready_at === null => 'Отчёт ещё не подтверждён.',
+            default => null,
+        };
     }
 }

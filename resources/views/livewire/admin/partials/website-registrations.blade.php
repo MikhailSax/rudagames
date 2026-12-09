@@ -17,7 +17,8 @@
             <flux:table.columns>
                 <flux:table.column>Команда</flux:table.column>
                 <flux:table.column>Игроков</flux:table.column>
-                <flux:table.column>Контакт по заявке</flux:table.column>
+                <flux:table.column>Контакт при записи</flux:table.column>
+                <flux:table.column>Текущий капитан команды</flux:table.column>
                 <flux:table.column>Вход и доставка</flux:table.column>
                 <flux:table.column>Время записи</flux:table.column>
                 <flux:table.column>Комментарий</flux:table.column>
@@ -26,17 +27,27 @@
             <flux:table.rows>
                 @foreach ($this->websiteRegistrations as $registration)
                     <flux:table.row wire:key="website-registration-{{ $registration->id }}">
-                        <flux:table.cell>{{ $registration->team_name }}</flux:table.cell>
+                        <flux:table.cell>
+                            @if ($registration->team_id)
+                                <flux:link :href="route('admin.teams', ['team' => $registration->team_id])" wire:navigate>{{ $registration->team_name }}</flux:link>
+                            @else
+                                {{ $registration->team_name }}
+                            @endif
+                        </flux:table.cell>
                         <flux:table.cell>{{ $registration->players_count }}</flux:table.cell>
                         <flux:table.cell>
-                            {{ $registration->captain_name }}
-                            <a class="block hover:underline" href="tel:{{ RussianPhone::international($registration->captain_phone) }}">{{ RussianPhone::international($registration->captain_phone) }}</a>
-                            @if ($captain = $registration->team?->captainParticipant)
-                                <flux:text size="sm" variant="subtle">Капитан: {{ $captain->name ?: 'Участник №'.$captain->id }}</flux:text>
+                            {{ $registration->captain_name ?: 'Не указан' }}
+                            @if ($phone = RussianPhone::international($registration->captain_phone))
+                                <a class="block hover:underline" href="tel:{{ $phone }}">{{ $phone }}</a>
+                            @else
+                                <flux:text size="sm">{{ $registration->captain_phone ?: 'Телефон не указан' }}</flux:text>
                             @endif
                         </flux:table.cell>
                         <flux:table.cell>
-                            {{ $registration->participant->provider->label() }}
+                            @include('livewire.admin.partials.registration-current-captain', ['team' => $registration->team])
+                        </flux:table.cell>
+                        <flux:table.cell>
+                            <flux:link :href="route('admin.client-chat', ['contact' => $registration->participant_id])" wire:navigate>{{ $registration->participant->provider->label() }} · заявитель</flux:link>
                             <flux:text size="sm" variant="subtle">
                                 @if ($registration->cancelled_at)
                                     Заявка отменена

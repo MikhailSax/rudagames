@@ -17,7 +17,12 @@ class TeamAccessController
     {
         $participant = $request->user('participant');
         abort_unless($participant instanceof Participant, 404);
-        $target = route('play.account', ['section' => 'teams', 'game' => $request->integer('game_id') ?: null]);
+        $name = $request->input('name');
+        $search = is_string($name) ? mb_substr($name, 0, 255) : null;
+        $target = route('play.account', [
+            'section' => 'teams', 'game' => $request->integer('game_id') ?: null,
+            'team_name' => $request->boolean('from_search') ? $search : null,
+        ]);
         $validator = Validator::make($request->all(), [
             'name' => 'required|string|max:255',
             'kind' => 'required|in:claim,join',
@@ -29,10 +34,9 @@ class TeamAccessController
             'explanation.max' => 'Пояснение должно быть не длиннее 500 символов.',
             'team_id.required_if' => 'Выберите команду.',
         ]);
-        $name = $request->input('name');
         if ($validator->fails()) {
             return redirect($target)->withInput()->withErrors($validator, 'teamAccess')
-                ->with('team_access_name', is_string($name) ? mb_substr($name, 0, 255) : null);
+                ->with('team_access_name', $search);
         }
 
         try {

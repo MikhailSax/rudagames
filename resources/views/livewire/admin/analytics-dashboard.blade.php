@@ -1,10 +1,4 @@
-{{-- Скрипт внутри корневого элемента: Livewire считает корнем компонента первый тег,
-     и если им был <script>, все кнопки и поля страницы оказывались вне компонента --}}
 <div class="flex flex-col gap-6">
-    @once
-        <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-    @endonce
-
     <div class="flex items-center justify-between">
         <flux:heading size="xl">Главная</flux:heading>
         <flux:text variant="subtle">{{ now()->format('d.m.Y') }}</flux:text>
@@ -194,61 +188,16 @@
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <flux:card>
             <flux:heading size="md" class="mb-4">Выручка по месяцам</flux:heading>
-            <canvas
-                id="revenue-chart"
-                wire:ignore
-                x-data
-                x-init="
-                    const ctx = $el.getContext('2d');
-                    new Chart(ctx, {
-                        type: 'line',
-                        data: {
-                            labels: @js(array_keys($this->revenueByMonth)),
-                            datasets: [{
-                                label: 'Выручка, ₽',
-                                data: @js(array_values($this->revenueByMonth)),
-                                borderColor: '#3b82f6',
-                                backgroundColor: 'rgba(59, 130, 246, 0.1)',
-                                tension: 0.3,
-                                fill: true,
-                            }]
-                        },
-                        options: {
-                            responsive: true,
-                            plugins: { legend: { display: false } },
-                            scales: { y: { beginAtZero: true } }
-                        }
-                    });
-                "
-            ></canvas>
+            <analytics-chart class="block" data-chart="{{ json_encode(['type' => 'line', 'label' => 'Выручка, ₽', 'borderColor' => '#3b82f6', 'backgroundColor' => 'rgba(59, 130, 246, 0.1)', 'tension' => 0.3, 'fill' => true, 'values' => (object) $this->revenueByMonth], JSON_THROW_ON_ERROR) }}">
+                <canvas id="revenue-chart" wire:ignore role="img" aria-label="Выручка по месяцам"></canvas>
+            </analytics-chart>
         </flux:card>
 
         <flux:card>
             <flux:heading size="md" class="mb-4">Топ продуктов по числу игр</flux:heading>
-            <canvas
-                id="products-chart"
-                wire:ignore
-                x-data
-                x-init="
-                    const ctx = $el.getContext('2d');
-                    new Chart(ctx, {
-                        type: 'bar',
-                        data: {
-                            labels: @js(array_keys($this->topProducts)),
-                            datasets: [{
-                                label: 'Игр сыграно',
-                                data: @js(array_values($this->topProducts)),
-                                backgroundColor: '#8b5cf6',
-                            }]
-                        },
-                        options: {
-                            responsive: true,
-                            plugins: { legend: { display: false } },
-                            scales: { y: { beginAtZero: true } }
-                        }
-                    });
-                "
-            ></canvas>
+            <analytics-chart class="block" data-chart="{{ json_encode(['type' => 'bar', 'label' => 'Игр сыграно', 'backgroundColor' => '#8b5cf6', 'values' => (object) $this->topProducts], JSON_THROW_ON_ERROR) }}">
+                <canvas id="products-chart" wire:ignore role="img" aria-label="Топ продуктов по числу игр"></canvas>
+            </analytics-chart>
         </flux:card>
     </div>
 

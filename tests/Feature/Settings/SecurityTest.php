@@ -6,6 +6,7 @@ use Laravel\Fortify\Features;
 use Livewire\Livewire;
 
 beforeEach(function () {
+    app()->setLocale('ru');
     $this->skipUnlessFortifyHas(Features::twoFactorAuthentication());
 
     Features::twoFactorAuthentication([
@@ -26,10 +27,10 @@ test('security settings page can be rendered', function () {
 
     $response->assertOk();
 
-    $response->assertSee('Passkeys');
-    $response->assertSee('No passkeys yet');
-    $response->assertSee('Two-factor authentication');
-    $response->assertSee('Enable 2FA');
+    $response->assertSeeText('Ключи доступа');
+    $response->assertSeeText('Ключей доступа пока нет');
+    $response->assertSeeText('Двухфакторная аутентификация');
+    $response->assertSeeText('Включить двухфакторную аутентификацию');
 });
 
 test('security settings page requires password confirmation when enabled', function () {
@@ -50,10 +51,10 @@ test('security settings page renders without two factor when feature is disabled
         ->withSession(['auth.password_confirmed_at' => time()])
         ->get(route('security.edit'))
         ->assertOk()
-        ->assertSee('Update password')
-        ->assertDontSee('Manage your passkeys for passwordless sign-in')
-        ->assertDontSee('Add a passkey to sign in without a password')
-        ->assertDontSee('Two-factor authentication');
+        ->assertSeeText('Изменить пароль')
+        ->assertDontSeeText('Ключи доступа для входа без пароля')
+        ->assertDontSeeText('Добавьте ключ доступа, чтобы входить без пароля')
+        ->assertDontSeeText('Двухфакторная аутентификация');
 });
 
 test('two factor authentication disabled when confirmation abandoned between requests', function () {

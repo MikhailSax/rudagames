@@ -29,13 +29,15 @@ class TeamsGamesImportService
                 continue;
             }
 
+            $column = 'Пакет, дата игры, продукт и категория';
             try {
                 $game = $this->findGame($row);
+                $column = 'Телефон';
                 $team = $this->findTeam($row['phone']);
                 $existing = $game && $team ? $game->participations()->where('team_id', $team->id)->first() : null;
                 $row += $this->snapshot($game, $team, $existing);
             } catch (InvalidArgumentException $error) {
-                $row = $this->rowError($row, $error->getMessage());
+                $row = $this->rowError($row + ['column' => $column], $error->getMessage());
 
                 continue;
             }
@@ -53,7 +55,7 @@ class TeamsGamesImportService
                 || $rows[$index]['revenue'] !== $first['revenue'] || Team::nameKey($rows[$index]['team']) !== Team::nameKey($first['team']));
             foreach ($indexes as $position => $index) {
                 if ($conflict) {
-                    $rows[$index] = $this->rowError($rows[$index], 'Несколько строк с разными результатами для одной игры и команды.');
+                    $rows[$index] = $this->rowError($rows[$index] + ['column' => 'Команда, число игроков и выручка'], 'Несколько строк с разными результатами для одной игры и команды.');
                 } elseif ($position > 0) {
                     $rows[$index]['status'] = 'matched';
                 }

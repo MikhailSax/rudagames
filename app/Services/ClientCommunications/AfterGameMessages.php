@@ -33,10 +33,7 @@ class AfterGameMessages
     {
         $due = $scenario->scheduledAt($game);
         $withFeedback = $this->playedGames->covers($game);
-        if (! $scenario->enabled || $scenario->event !== MessageScenario::AFTER_GAME
-            || ($scenario->default_key === MessageScenario::FEEDBACK_DEFAULT && ! $withFeedback)
-            || $game->cancelled_at !== null || $game->isUpcoming() || $game->report_ready_at === null
-            || $due === null || $due->isFuture() || (! $manual && ($due->lt($scenario->created_at) || $game->report_ready_at->gt($due)))) {
+        if ($this->queueProblem($game, $scenario, $due, $manual) !== null || $due === null) {
             return 0;
         }
 
@@ -45,21 +42,54 @@ class AfterGameMessages
             ->with(['team.captainParticipant', 'websiteRegistration.participant'])->get();
         foreach ($rows as $row) {
             $url = $withFeedback ? route('play.feedback.show', $row) : null;
-            $body = $scenario->renderMessage($game, $row->websiteRegistration?->team_name ?? $row->team_name_at_time, feedbackUrl: $url);
+            $body = $scenario->renderMessage($game, $row->websiteRegistration->team_name ?? $row->team_name_at_time, feedbackUrl: $url);
             foreach ($this->recipients($game, $row, $manual ? null : $due) as $recipient) {
                 if (($withFeedback || $manual) && app(ClientOutbox::class)->problem($recipient, 'after_game') !== null) {
                     continue;
                 }
 
-                $key = "after:{$scenario->id}:{$game->id}:{$row->id}";
-                if ($withFeedback) {
-                    $key .= ":participant:{$recipient->id}";
-                }
+                $key = $this->eventKey($scenario, $game, $row, $recipient);
                 $queued += $this->enqueue($key, $recipient, $game, $row, $scenario, $due, $body, $manual);
             }
         }
 
         return $queued;
+    }
+
+    public function eventKey(MessageScenario $scenario, Game $game, GameParticipation $row, Participant $recipient): string
+    {
+        $key = "after:{$scenario->id}:{$game->id}:{$row->id}";
+
+        return $this->playedGames->covers($game) ? $key.":participant:{$recipient->id}" : $key;
+    }
+
+    public function queueProblem(Game $game, MessageScenario $scenario, ?CarbonInterface $due, bool $manual = false): ?string
+    {
+        return match (true) {
+            ! $scenario->enabled || $scenario->event !== MessageScenario::AFTER_GAME => 'Сценарий выключен.',
+            $scenario->default_key === MessageScenario::FEEDBACK_DEFAULT && ! $this->playedGames->covers($game) => blank(config('games.feedback_starts_at')) ? 'Не указана дата включения отзывов.' : 'Игра прошла раньше даты включения отзывов.',
+            $game->cancelled_at !== null => 'Игра отменена.',
+            $game->isUpcoming() => 'Игра ещё не началась.',
+            $game->report_ready_at === null => 'Отчёт ещё не подтверждён.',
+            $due === null => 'Время отправки не определено.',
+            $due->isFuture() => 'Время отправки ещё не наступило.',
+            ! $manual && $due->lt($scenario->created_at) => 'Сценарий создан после запланированного времени отправки.',
+            ! $manual && $game->report_ready_at->gt($due) => 'Отчёт подтверждён после запланированного времени отправки.',
+            default => null,
+        };
+    }
+
+    public function automaticAudienceProblem(Game $game, GameParticipation $row, CarbonInterface $due): ?string
+    {
+        if ($row->report_confirmed_at?->gt($due)) {
+            return 'Явку команды подтвердили после запланированного времени отправки.';
+        }
+        if (! $this->playedGames->covers($game) && $row->websiteRegistration
+            && $row->registration_matched_at?->gt($due)) {
+            return 'Заявку сопоставили после запланированного времени отправки.';
+        }
+
+        return null;
     }
 
     private function enqueue(string $key, Participant $recipient, Game $game, GameParticipation $row, MessageScenario $scenario, CarbonInterface $due, string $body, bool $manual): int
@@ -83,21 +113,21 @@ class AfterGameMessages
     public function recipients(Game $game, GameParticipation $row, ?CarbonInterface $cutoff = null): Collection
     {
         if ($row->report_confirmed_at === null || $row->players_count <= 0
-            || ($cutoff !== null && $row->report_confirmed_at->gt($cutoff))) {
+            || ($cutoff !== null && $this->automaticAudienceProblem($game, $row, $cutoff) !== null)) {
             return collect();
         }
         if ($this->playedGames->covers($game)) {
             return $this->playedGames->participants($game, $row)->orderBy('id')->get();
         }
 
-        return collect([$this->recipient($row, $cutoff)])->filter();
+        return collect([$this->recipient($row)])->filter();
     }
 
-    private function recipient(GameParticipation $row, ?CarbonInterface $cutoff = null): ?Participant
+    private function recipient(GameParticipation $row): ?Participant
     {
         $registration = $row->websiteRegistration;
         if ($registration !== null) {
-            if ($registration->cancelled_at !== null || ($cutoff !== null && $row->registration_matched_at?->gt($cutoff))) {
+            if ($registration->cancelled_at !== null) {
                 return null;
             }
 

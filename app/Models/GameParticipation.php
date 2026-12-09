@@ -25,16 +25,19 @@ class GameParticipation extends Model
         'registration_match_manual' => 'boolean',
     ];
 
+    /** @return BelongsTo<Game, $this> */
     public function game(): BelongsTo
     {
         return $this->belongsTo(Game::class);
     }
 
+    /** @return BelongsTo<Team, $this> */
     public function team(): BelongsTo
     {
         return $this->belongsTo(Team::class);
     }
 
+    /** @return BelongsTo<GameRegistration, $this> */
     public function websiteRegistration(): BelongsTo
     {
         return $this->belongsTo(GameRegistration::class);

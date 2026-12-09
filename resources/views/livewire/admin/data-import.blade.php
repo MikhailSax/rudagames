@@ -37,6 +37,11 @@
                         </flux:button>
                     </div>
                 @endif
+                @if ($review['stats']['matched'] > 0)
+                    <flux:button wire:click="$toggle('showMatched')" :aria-expanded="$showMatched ? 'true' : 'false'">
+                        {{ $showMatched ? 'Скрыть совпавшие' : 'Показать совпавшие' }} ({{ $review['stats']['matched'] }})
+                    </flux:button>
+                @endif
                 <div class="max-w-full overflow-x-auto">
                     <table class="w-full text-start text-sm">
                         <thead>
@@ -48,6 +53,7 @@
                         </thead>
                         <tbody>
                             @foreach ($review['rows'] as $row)
+                                @continue(! $showMatched && $row['status'] === 'matched')
                                 @php($applicable = ! $applied && in_array($row['status'], ['new', 'different'], true))
                                 <tr wire:key="import-row-{{ $row['row'] }}" class="border-t border-zinc-200 align-top dark:border-zinc-700">
                                     <td class="whitespace-nowrap px-2 py-3">
@@ -69,7 +75,7 @@
                                         @if ($row['status'] === 'error')
                                             <p class="text-red-700 dark:text-red-400">{{ $row['reason'] }}</p>
                                             @isset($row['column'])
-                                                <p>{{ $row['column'] }} · {{ $row['value'] === '' ? '(пусто)' : '«'.$row['value'].'»' }}</p>
+                                                <p>{{ $row['column'] }}{{ isset($row['value']) ? ' · '.($row['value'] === '' ? '(пусто)' : '«'.$row['value'].'»') : '' }}</p>
                                             @endisset
                                             @isset($row['current'])
                                                 <p>Текущее участие: {{ $row['current']['before'] ? $row['current']['before']['players'].' чел., '.$row['current']['before']['revenue'].' ₽' : 'по этой дате и команде отсутствует' }}</p>
@@ -86,6 +92,7 @@
                                                 <label class="mt-2 block font-medium text-amber-800 dark:text-amber-300">
                                                     <input type="checkbox" wire:model="confirmed.{{ $row['row'] }}">
                                                     Подтверждаю явку в итоговом отчёте
+                                                    ({{ $row['before']['players'] ?? 'нет участия' }} → {{ $row['players'] }} чел.)
                                                     @if (($row['before']['players'] ?? null) === 0 || $row['players'] === 0)
                                                         ({{ $row['players'] === 0 ? 'неявка' : 'вместо неявки' }})
                                                     @endif

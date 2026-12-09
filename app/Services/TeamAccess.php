@@ -15,14 +15,21 @@ class TeamAccess
     public function request(Participant $participant, array $data): void
     {
         DB::transaction(function () use ($participant, $data): void {
+            Participant::query()->lockForUpdate()->findOrFail($participant->id);
             $claim = $data['kind'] === TeamAccessRequest::CLAIM;
-            $team = Team::query()->active()->matchingName($data['name'])
+            $teamId = $data['team_id'] ?? null;
+            $candidates = Team::query()->active()->matchingName($data['name'])
                 ->when($claim, fn ($query) => $query->whereNull('captain_participant_id'),
-                    fn ($query) => $query->whereNotNull('captain_participant_id')->whereKey($data['team_id']))
-                ->orderBy('id')->lockForUpdate()->first();
+                    fn ($query) => $query->whereNotNull('captain_participant_id'))
+                ->when($teamId !== null, fn ($query) => $query->whereKey($teamId))
+                ->orderBy('id')->lockForUpdate()->get();
 
-            if ($team === null || $team->hasParticipant($participant, lock: true)) {
-                throw ValidationException::withMessages(['name' => 'Доступ к этой команде уже изменился. Проверьте название и попробуйте снова.']);
+            if ($candidates->isEmpty() || ($teamId === null && ! $claim)) {
+                throw ValidationException::withMessages(['name' => 'Доступ к команде изменился. Выберите доступное действие ниже.']);
+            }
+            $team = $candidates->count() === 1 ? $candidates->sole() : null;
+            if ($team?->hasParticipant($participant, lock: true)) {
+                throw ValidationException::withMessages(['name' => 'У вас уже есть доступ к этой команде.']);
             }
 
             $pending = TeamAccessRequest::query()->pending()->lockForUpdate()->firstOrCreate([
@@ -30,8 +37,8 @@ class TeamAccess
                 'kind' => $data['kind'],
                 'name_key' => Team::nameFingerprint($data['name']),
             ] + ($claim ? [] : ['team_id' => $team->id]), [
-                'team_id' => $team->id,
-                'team_name' => $team->current_name,
+                'team_id' => $team?->id,
+                'team_name' => $team?->current_name ?? Team::cleanName($data['name']),
                 'explanation' => $data['explanation'] ?? null,
                 'game_id' => $data['game_id'] ?? null,
             ]);

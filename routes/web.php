@@ -87,6 +87,8 @@ Route::middleware('auth:web')->group(function () {
     Route::get('/admin/feedback', [AdminGameFeedbackController::class, 'index'])->name('admin.feedback.index');
     Route::get('/admin/feedback/{feedback}', [AdminGameFeedbackController::class, 'show'])
         ->whereNumber('feedback')->name('admin.feedback.show');
+    Route::patch('/admin/feedback/{feedback}', [AdminGameFeedbackController::class, 'update'])
+        ->whereNumber('feedback')->name('admin.feedback.update');
     Route::get('/admin/clients/chat', ClientChat::class)->name('admin.client-chat');
     Route::get('/admin/clients/scenarios', MessageScenarios::class)->name('admin.message-scenarios');
     Route::get('/admin/clients/photos/{message}/{index}', ClientPhotoController::class)->whereNumber(['message', 'index'])

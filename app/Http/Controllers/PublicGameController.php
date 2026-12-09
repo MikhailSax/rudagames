@@ -78,6 +78,8 @@ class PublicGameController
         $accessRequests = collect();
         $joinRequests = collect();
         $matchingTeams = collect();
+        $pendingSearchRequests = collect();
+        $teamSearch = '';
         $pendingJoins = TeamAccessRequest::query()->pending()->where('kind', TeamAccessRequest::JOIN)
             ->whereHas('team', fn (Builder $team) => $team->active()->where('captain_participant_id', $participant->id));
         $pendingJoinCount = $pendingJoins->count();
@@ -91,10 +93,18 @@ class PublicGameController
                 ->simplePaginate(10, pageName: 'accessPage')->withQueryString();
             $joinRequests = $pendingJoins
                 ->with('participant:id,name')->oldest('id')->get()->groupBy('team_id');
-            $conflict = session('team_access_name');
-            if (is_string($conflict) && $conflict !== '') {
-                $matchingTeams = Team::query()->active()->matchingName($conflict)->whereNotIn('id', $teams->pluck('id'))
+            $search = $request->query('team_name', session('team_access_name', ''));
+            if (is_string($search)) {
+                $teamSearch = Team::cleanName(mb_substr($search, 0, 255));
+            }
+            if ($teamSearch !== '') {
+                $matchingTeams = Team::query()->active()->matchingName($teamSearch)
                     ->orderBy('id')->get(['id', 'current_name', 'captain_participant_id', 'last_game_at']);
+                $pendingSearchRequests = TeamAccessRequest::query()->pending()->where('participant_id', $participant->id)
+                    ->where(fn (Builder $query) => $query->whereIn('team_id', $matchingTeams->modelKeys())
+                        ->orWhere(fn (Builder $claim) => $claim->where('kind', TeamAccessRequest::CLAIM)
+                            ->where('name_key', Team::nameFingerprint($teamSearch))))
+                    ->oldest('id')->get();
             }
         }
         $teamNameCounts = $teams->countBy(fn (Team $team): string => Team::nameKey($team->current_name));
@@ -102,7 +112,8 @@ class PublicGameController
             ? $this->publicGames()->upcoming()->whereNull('cancelled_at')->find($request->integer('game')) : null;
 
         return response()->view('public-games.account', compact('participant', 'section', 'games', 'activeRegistrations', 'history', 'teams',
-            'teamNameCounts', 'returnGame', 'accessRequests', 'joinRequests', 'matchingTeams', 'pendingJoinCount', 'played', 'sections'))
+            'teamNameCounts', 'returnGame', 'accessRequests', 'joinRequests', 'matchingTeams', 'teamSearch',
+            'pendingSearchRequests', 'pendingJoinCount', 'played', 'sections'))
             ->header('Cache-Control', 'private, no-store');
     }
 

@@ -3,10 +3,13 @@
 namespace App\Livewire\Admin;
 
 use App\Models\Game;
+use App\Models\Participant;
 use App\Models\Player;
 use App\Models\Team;
+use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -19,13 +22,67 @@ class PlayersCrud extends Component
 
     public string $search = '';
 
+    #[Locked]
     public ?int $editingId = null;
+
     public string $name = '';
+
     public string $phone = '';
 
     // Привязка игрока к командам
     public array $selectedTeamIds = [];
+
     public string $teamSearch = '';
+
+    public string $participantSearch = '';
+
+    public function mount(): void
+    {
+        if ($playerId = request()->integer('player')) {
+            $this->edit($playerId);
+        }
+    }
+
+    /** @return Collection<int, Participant> */
+    #[Computed]
+    public function linkedParticipants(): Collection
+    {
+        return Player::find($this->editingId)?->participants()->orderBy('id')->get() ?? collect();
+    }
+
+    /** @return Collection<int, Participant> */
+    #[Computed]
+    public function matchingParticipants(): Collection
+    {
+        $search = mb_substr(trim($this->participantSearch), 0, 100);
+        if ($search === '' || $this->editingId === null) {
+            return collect();
+        }
+
+        return Participant::query()->whereNull('player_id')->where(function ($query) use ($search): void {
+            $query->where('name', 'like', "%{$search}%")->orWhere('phone', 'like', "%{$search}%");
+            if (ctype_digit($search) && strlen($search) < 19) {
+                $query->orWhere('id', (int) $search);
+            }
+        })->orderBy('id')->limit(20)->get();
+    }
+
+    public function linkParticipant(int $id): void
+    {
+        $player = Player::findOrFail($this->editingId);
+        $this->resetErrorBag('participantLink');
+        if (Participant::query()->whereKey($id)->whereNull('player_id')->update(['player_id' => $player->id]) !== 1) {
+            $this->addError('participantLink', 'Аккаунт уже связан с карточкой или больше недоступен.');
+        }
+        unset($this->linkedParticipants, $this->matchingParticipants);
+    }
+
+    public function unlinkParticipant(int $id): void
+    {
+        Player::findOrFail($this->editingId)->participants()->whereKey($id)->update(['player_id' => null]);
+        $this->resetErrorBag('participantLink');
+        unset($this->linkedParticipants, $this->matchingParticipants);
+    }
 
     #[Computed]
     public function players()
@@ -74,6 +131,7 @@ class PlayersCrud extends Component
     public function edit(int $id): void
     {
         $player = Player::with('teams')->findOrFail($id);
+        $this->resetForm();
 
         $this->editingId = $player->id;
         $this->name = $player->name ?? '';
@@ -100,6 +158,7 @@ class PlayersCrud extends Component
 
             if ($exists) {
                 $this->addError('phone', 'Игрок с таким телефоном уже существует.');
+
                 return;
             }
         }
@@ -143,6 +202,7 @@ class PlayersCrud extends Component
         $this->phone = '';
         $this->selectedTeamIds = [];
         $this->teamSearch = '';
+        $this->participantSearch = '';
         $this->resetErrorBag();
     }
 

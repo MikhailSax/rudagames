@@ -7,6 +7,16 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class ClientMessage extends Model
 {
+    public const STATUS_LABELS = [
+        'sent' => 'Принято мессенджером',
+        'pending' => 'В очереди',
+        'sending' => 'Отправляется',
+        'blocked' => 'Канал недоступен',
+        'unknown' => 'Результат не подтверждён',
+        'failed' => 'Ошибка отправки',
+        'skipped' => 'Пропущено',
+    ];
+
     protected $fillable = [
         'participant_id', 'game_id', 'team_id', 'participation_id', 'scenario_id', 'staff_id',
         'kind', 'event_key', 'body', 'photos', 'status', 'manual', 'occurred_at', 'scheduled_for', 'next_attempt_at',
@@ -21,11 +31,18 @@ class ClientMessage extends Model
         'sent_at' => 'datetime',
     ];
 
+    public function statusLabel(): string
+    {
+        return self::STATUS_LABELS[$this->status] ?? $this->status;
+    }
+
+    /** @return BelongsTo<Participant, $this> */
     public function participant(): BelongsTo
     {
         return $this->belongsTo(Participant::class);
     }
 
+    /** @return BelongsTo<GameParticipation, $this> */
     public function participation(): BelongsTo
     {
         return $this->belongsTo(GameParticipation::class);
@@ -36,11 +53,13 @@ class ClientMessage extends Model
         return $this->belongsTo(Team::class);
     }
 
+    /** @return BelongsTo<Game, $this> */
     public function game(): BelongsTo
     {
         return $this->belongsTo(Game::class);
     }
 
+    /** @return BelongsTo<MessageScenario, $this> */
     public function scenario(): BelongsTo
     {
         return $this->belongsTo(MessageScenario::class);

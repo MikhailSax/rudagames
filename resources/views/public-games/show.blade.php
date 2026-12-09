@@ -89,9 +89,7 @@
             @elseif ($participant)
                 @if ($canRegister && ($teams->isNotEmpty() || $registrations->whereNull('cancelled_at')->isEmpty()))
                     <h2 class="mb-4 text-xl font-bold">Записать команду</h2>
-                    @if ($teams->isEmpty())
-                        <a href="{{ route('play.account', ['section' => 'teams', 'game' => $game->id]) }}" class="inline-flex min-h-11 items-center rounded-lg bg-violet-700 px-5 font-semibold text-white">Создать первую команду или присоединиться</a>
-                    @else
+                    @if ($teams->isNotEmpty())
                     <form method="POST" action="{{ route('games.registrations.store', $game->id) }}" class="space-y-4">
                         @csrf
                         <div>
@@ -133,6 +131,12 @@
                 @elseif ($errors->has('team_id'))
                     <p role="alert" class="text-sm text-red-700">{{ $errors->first('team_id') }}</p>
                 @endif
+                <div class="mt-4 flex flex-wrap gap-3">
+                    @foreach (['create' => 'Создать команду', 'search' => 'Найти команду'] as $action => $label)
+                        <a href="{{ route('play.account', ['section' => 'teams', 'game' => $game->id, 'team_action' => $action]) }}"
+                            class="inline-flex min-h-11 items-center rounded-lg border border-violet-200 px-4 font-semibold text-violet-800 hover:bg-violet-50">{{ $label }}</a>
+                    @endforeach
+                </div>
             @else
                 <h2 class="mb-3 text-xl font-bold">Войдите, чтобы записать команду</h2>
                 <x-public-games.social-login :game="$game" />

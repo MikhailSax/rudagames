@@ -82,6 +82,7 @@ class Team extends Model
         return $this->belongsTo(Product::class, 'favorite_product_id');
     }
 
+    /** @return BelongsTo<Participant, $this> */
     public function captainParticipant(): BelongsTo
     {
         return $this->belongsTo(Participant::class, 'captain_participant_id');

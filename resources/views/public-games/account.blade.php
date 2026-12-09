@@ -89,6 +89,9 @@
     @elseif ($section === 'teams')
         <section class="mt-6 max-w-xl rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
             <h2 class="text-2xl font-bold">Мои команды</h2>
+            @if ($returnGame)
+                <a class="inline-flex min-h-11 items-center font-semibold text-violet-800 hover:underline" href="{{ route('games.show', $returnGame) }}">Вернуться к игре {{ $returnGame->name }}</a>
+            @endif
             @if ($teams->isNotEmpty())
                 <ul class="mt-3 divide-y divide-slate-200">
                     @foreach ($teams as $team)
@@ -96,7 +99,7 @@
                             $deletion = $team->latestDeletionRequest;
                             $captain = $team->captain_participant_id === $participant->id;
                         @endphp
-                        <li class="flex flex-wrap items-center justify-between gap-2 py-3">
+                        <li id="my-team-{{ $team->id }}" class="flex scroll-mt-4 flex-wrap items-center justify-between gap-2 py-3 target:bg-violet-50">
                             <div class="min-w-0">
                                 <p class="font-semibold wrap-break-word">{{ $team->current_name }}</p>
                                 <p class="text-sm text-slate-600">{{ $captain ? 'Капитан' : 'Участник' }}</p>
@@ -141,11 +144,11 @@
                     @endforeach
                 </ul>
             @endif
-            <details class="group mt-4" @if ($returnGame || $errors->hasAny(['name', 'game_id'])) open @endif>
+            <details class="group mt-4" @if (request()->query('team_action') === 'create' || $errors->hasAny(['name', 'game_id']) || ($teamSearch !== '' && $matchingTeams->isEmpty())) open @endif>
                 <summary class="inline-flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-lg bg-violet-700 px-4 font-semibold text-white hover:bg-violet-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-700 group-open:bg-violet-50 group-open:text-violet-800 group-open:hover:bg-violet-100 [&::-webkit-details-marker]:hidden">
                     <span aria-hidden="true" class="group-open:hidden">+</span>
                     <span aria-hidden="true" class="hidden group-open:inline">−</span>
-                    Добавить команду
+                    Создать команду
                 </summary>
                 <form method="POST" action="{{ route('play.teams.store') }}" class="mt-4 space-y-4">
                     @csrf
@@ -153,15 +156,11 @@
                         <input type="hidden" name="game_id" value="{{ $returnGame->id }}">
                         <p class="text-sm text-slate-600">После добавления команды вы сможете записать её на игру «{{ $returnGame->name }}».</p>
                     @endif
-                    <x-public-games.registration-field name="name" label="Название команды" maxlength="255" />
+                    <x-public-games.registration-field name="name" label="Название команды" :value="$teamSearch" maxlength="255" />
                     <button type="submit" class="min-h-11 rounded-lg bg-violet-700 px-5 font-semibold text-white hover:bg-violet-800">Создать команду</button>
                 </form>
             </details>
-            @if ($matchingTeams->isNotEmpty())
-                @include('public-games.team-access-form')
-            @elseif ($error = session('errors')?->getBag('teamAccess')->first('name'))
-                <p role="alert" class="mt-3 text-sm text-red-700">{{ $error }}</p>
-            @endif
+            @include('public-games.team-access-form')
         </section>
         @if ($accessRequests->isNotEmpty() || $accessRequests->hasPages())
             <section class="mt-6 max-w-xl rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
@@ -178,7 +177,8 @@
                                 } }} · {{ match ($access->decision) {
                                     TeamAccessRequest::APPROVED => 'Одобрено',
                                     TeamAccessRequest::DECLINED => 'Отклонено',
-                                    default => $access->team?->archived_at || $access->team === null ? 'Команда недоступна' : 'На рассмотрении',
+                                    default => $access->team?->archived_at || ($access->team === null && $access->kind !== TeamAccessRequest::CLAIM)
+                                        ? 'Команда недоступна' : 'На рассмотрении',
                                 } }}
                             </p>
                             @if ($access->decision_note)

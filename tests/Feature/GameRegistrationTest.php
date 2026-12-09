@@ -44,7 +44,7 @@ test('a participant can sign up from the cabinet, with validation and an idempot
     $captain = Participant::create(['provider' => 'telegram', 'provider_subject' => 'captain-1', 'name' => 'Анна']);
     $this->actingAs($captain, 'participant');
     $this->get(route('play.account'))->assertOk()->assertSeeText('Ближайшие игры')->assertSee(route('games.show', $game));
-    $this->get($show)->assertOk()->assertSeeText('Создать первую команду');
+    $this->get($show)->assertOk()->assertSeeText('Создать команду')->assertSeeText('Найти команду');
     $this->from($show)->post($submit, ['team_name' => 'Чужая', 'captain_phone' => '89011234567', 'players_count' => 6, 'captain_name' => 'Анна'])
         ->assertSessionHasErrors('team_id');
     $this->post(route('play.teams.store'), ['name' => 'Команда Комета', 'game_id' => $game->id])

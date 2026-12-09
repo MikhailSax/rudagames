@@ -1,8 +1,11 @@
 <?php
 
+use App\Livewire\Admin\GameShow;
+use App\Livewire\Admin\PlayersCrud;
 use App\Livewire\Admin\TeamsCrud;
 use App\Models\GameRegistration;
 use App\Models\Participant;
+use App\Models\Player;
 use App\Models\RegistrationDelivery;
 use App\Models\Team;
 use App\Models\TeamAccessRequest;
@@ -106,6 +109,81 @@ it('routes membership decisions to the captain and allows a member to leave or r
         ->assertSee('Капитан команды изменён.');
     expect($team->fresh()->captain_participant_id)->toBe($captain->id)
         ->and($replacement->fresh()->decision)->toBe(TeamAccessRequest::APPROVED);
+});
+
+it('finds teams by normalized name, keeps the game destination and refreshes changed claim actions', function () {
+    $this->travelTo(Carbon::parse('2026-12-09 03:50:00', 'UTC'));
+    $game = registrationGame();
+    $captain = Participant::create(['provider' => 'telegram', 'provider_subject' => 'owner-search', 'phone' => '79011112233']);
+    $member = Participant::create(['provider' => 'vk', 'provider_subject' => 'member-search']);
+    $team = $captain->teams()->create(['current_name' => 'Белые лисы']);
+    $legacy = DB::table('teams')->insertGetId(['current_name' => 'белые лисы']);
+    DB::table('teams')->insert(['current_name' => 'БЕЛЫЕ ЛИСЫ', 'archived_at' => now()]);
+    $legacyOwner = Participant::create(['provider' => 'vk', 'provider_subject' => 'legacy-captain']);
+    $search = route('play.account', ['section' => 'teams', 'game' => $game->id, 'team_name' => 'БЕЛЫЕ  ЛИСЫ']);
+
+    $this->get($search)->assertRedirect(route('play.login'));
+    $this->actingAs($member, 'participant')->get($search)->assertOk()
+        ->assertSeeText('Запросить вступление')->assertSeeText('Это моя команда')
+        ->assertSeeText('Команда №'.$legacy)->assertDontSeeText('БЕЛЫЕ ЛИСЫ')->assertDontSeeText('79011112233');
+    Team::findOrFail($legacy)->forceFill(['captain_participant_id' => $legacyOwner->id])->save();
+    $claim = ['name' => 'белые лисы', 'game_id' => $game->id, 'kind' => 'claim',
+        'explanation' => 'Играли в декабре.', 'team_id' => $legacy, 'from_search' => 1];
+    $this->followingRedirects()->post(route('play.team-access.store'), $claim)->assertOk()
+        ->assertSeeText('Доступ к команде изменился')->assertDontSeeText('Это моя команда');
+    $join = array_replace($claim, ['kind' => 'join', 'team_id' => $team->id]);
+    $this->followingRedirects()->post(route('play.team-access.store'), $join)->assertOk()->assertSeeText('На рассмотрении с');
+    $this->post(route('play.team-access.store'), $join)->assertRedirect();
+    $entry = TeamAccessRequest::query()->sole();
+    expect($entry->team_id)->toBe($team->id)->and($entry->game_id)->toBe($game->id);
+    $this->actingAs($captain, 'participant')->post(route('play.team-access.review', $entry), ['approve' => true])->assertRedirect();
+    $this->actingAs($member, 'participant')->get($search)->assertSeeText('Открыть мою команду · Участник')
+        ->assertSee(route('games.show', ['game' => $game, 'team' => $team->id]));
+});
+
+it('links same-name accounts to a manual card and unlinks by account without altering the team roster', function () {
+    $captain = Participant::create(['provider' => 'telegram', 'provider_subject' => 'roster-1', 'name' => 'Саша']);
+    $member = Participant::create(['provider' => 'vk', 'provider_subject' => 'roster-2', 'name' => 'Саша']);
+    $team = $captain->teams()->create(['current_name' => 'Состав']);
+    $team->members()->attach($member);
+    $player = Player::create(['name' => 'Саша']);
+    $other = Player::create(['name' => 'Другая карточка']);
+    $staff = User::factory()->create();
+
+    $this->actingAs($staff, 'web')->get(route('admin.teams', ['team' => $team->id]))
+        ->assertSeeText('Состав команды')->assertSeeText('Саша · Капитан · Telegram')
+        ->assertSeeText('Саша · Участник · ВКонтакте')->assertSee(route('admin.client-chat', ['contact' => $member->id]));
+    Livewire::actingAs($staff, 'web')->test(PlayersCrud::class)->call('edit', $player->id)
+        ->set('participantSearch', 'Саша')->assertSeeText('Саша · Telegram')->assertSeeText('Саша · ВКонтакте')
+        ->call('linkParticipant', $captain->id)->call('linkParticipant', $member->id)->assertHasNoErrors();
+    expect($player->participants()->count())->toBe(2);
+    Livewire::test(PlayersCrud::class)->call('edit', $other->id)
+        ->call('linkParticipant', $member->id)->assertHasErrors('participantLink')
+        ->call('unlinkParticipant', $member->id);
+    expect($member->fresh()->player_id)->toBe($player->id);
+    Livewire::test(PlayersCrud::class)->call('edit', $player->id)->call('unlinkParticipant', $member->id)->assertHasNoErrors();
+    expect($member->fresh()->player_id)->toBeNull()->and($team->fresh()->hasParticipant($member))->toBeTrue();
+});
+
+it('keeps the registration contact when the current captain and their phone change', function () {
+    $this->travelTo(Carbon::parse('2026-12-09 03:50:00', 'UTC'));
+    $game = registrationGame();
+    $captain = Participant::create(['provider' => 'telegram', 'provider_subject' => 'contact-captain', 'name' => 'Капитан', 'phone' => '79019990001']);
+    $author = Participant::create(['provider' => 'vk', 'provider_subject' => 'contact-author', 'name' => 'Автор заявки']);
+    $team = $captain->teams()->create(['current_name' => 'Команда для записи']);
+    $team->members()->attach($author);
+    $this->actingAs($author, 'participant')->post(route('games.registrations.store', $game), captainForm($author, ['team_id' => $team->id]))->assertRedirect();
+    $registration = GameRegistration::query()->sole();
+    $staff = User::factory()->create();
+    $captain->update(['phone' => '79019990003']);
+    Livewire::actingAs($staff, 'web')->test(GameShow::class, ['game' => $game])
+        ->assertSeeText('Контакт при записи')->assertSeeText($registration->captain_name)
+        ->assertSeeText('Текущий капитан команды')->assertSeeText('+79019990003');
+    $author->update(['phone' => '79019990002']);
+    Livewire::test(TeamsCrud::class)->call('edit', $team->id)->set('newCaptain', $author->id)->call('transferCaptain');
+    Livewire::test(GameShow::class, ['game' => $game])->assertSeeText($registration->captain_name)
+        ->assertSeeText('+79011234567')->assertSeeText('+79019990002')->assertDontSeeText('+79019990003');
+    expect($registration->fresh()->captain_phone)->toBe($registration->captain_phone);
 });
 
 it('permits a member to register once, lets the captain manage the entry and notifies the team', function () {

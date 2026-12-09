@@ -1,6 +1,7 @@
 <?php
 
 use App\Livewire\Admin\FeedbackIndicator;
+use App\Livewire\Admin\GameShow;
 use App\Models\ClientMessage;
 use App\Models\Game;
 use App\Models\GameFeedback;
@@ -150,13 +151,28 @@ it('requires permission to reply, preserves the draft and marks a review process
     $indicator->call('refreshFeedback')->assertSet('unread', 2)->assertDispatched('toast-show');
     $this->actingAs($staff, 'web')->get(route('admin.feedback.index'))->assertOk()->assertSeeText('Новый');
     expect($review->fresh()->processed_at)->toBeNull();
-    $this->get(route('admin.feedback.show', $review))->assertOk()->assertSeeText('Обработано')
+    $this->get(route('admin.feedback.show', $review))->assertOk()->assertSeeText('Прочитано')
         ->assertSee(route('admin.client-chat', ['contact' => $member->id]));
     expect($review->fresh()->processed_at)->not->toBeNull();
+    $readAt = $review->fresh()->processed_at->toDateTimeString();
+    $filters = ['game_id' => $row->game_id, 'rating' => 4, 'needs_reply' => 1];
+    $update = route('admin.feedback.update', ['feedback' => $review] + $filters);
+    $list = route('admin.feedback.index', $filters);
+    $this->patch($update, ['needs_reply' => 1])->assertRedirect(route('admin.feedback.show', ['feedback' => $review] + $filters));
+    $secondStaff = User::factory()->create();
+    $this->travel(1)->minute();
+    $this->actingAs($secondStaff, 'web')->get($list)->assertOk()
+        ->assertSeeText($member->name)->assertDontSeeText($captain->name);
+    $this->get(route('admin.feedback.show', $review))->assertOk()->assertSeeText('Снять отметку');
+    expect($review->fresh()->processed_at->toDateTimeString())->toBe($readAt);
     $indicator->call('refreshFeedback')->assertSet('unread', 1);
     $this->actingAs($member, 'participant')->post($store, ['rating' => 3])->assertRedirect($show);
-    expect($review->fresh()->processed_at)->toBeNull()->and($review->fresh()->edited)->toBeTrue();
-    $this->delete(route('play.teams.members.remove', $team), ['member_id' => $member->id])->assertRedirect();
+    expect($review->fresh()->processed_at)->toBeNull()->and($review->fresh()->edited)->toBeTrue()
+        ->and($review->fresh()->needs_reply)->toBeTrue();
+    $this->actingAs($secondStaff, 'web')->get($list)->assertOk()->assertSeeText('По выбранным фильтрам отзывов нет.');
+    $this->patch($update, ['needs_reply' => 0])->assertRedirect();
+    expect($review->fresh()->needs_reply)->toBeFalse();
+    $this->actingAs($member, 'participant')->delete(route('play.teams.members.remove', $team), ['member_id' => $member->id])->assertRedirect();
     $this->get($show)->assertOk()->assertSeeText('Ваш отзыв')->assertDontSeeText('Отзывы команды');
     expect(GameFeedback::count())->toBe(2);
 });
@@ -176,12 +192,31 @@ it('sends one invitation per eligible player after the report and keeps the logi
     app(AttendanceReport::class)->confirm($row->game, [$row->id]);
 
     ClientMessage::query()->where('kind', 'team_access')->delete();
-    MessageScenario::query()->where('default_key', MessageScenario::FEEDBACK_DEFAULT)->update(['created_at' => now()->subDay()]);
+    $feedbackScenario = MessageScenario::query()->where('default_key', MessageScenario::FEEDBACK_DEFAULT)->sole();
+    $feedbackScenario->forceFill(['created_at' => now()->subDay()])->save();
+    $disabledScenario = MessageScenario::create([
+        'name' => 'Выключенный сценарий', 'event' => MessageScenario::AFTER_GAME,
+        'audience' => 'attended', 'timing' => 'minutes', 'offset' => 3,
+        'template' => '{game}', 'enabled' => false,
+    ]);
+    $staff = User::factory()->create();
+    $card = Livewire::actingAs($staff, 'web')->test(GameShow::class, ['game' => $row->game->fresh()])
+        ->assertSeeText('Видят игру в кабинете: 3')
+        ->assertSeeText('Можно поставить в очередь: 2')
+        ->call('toggleReadinessDetails', $row->id)
+        ->assertSeeText('Клиент не включил уведомления об играх')
+        ->assertSeeText('Вступил после игры или вышел до её начала.');
+    $card->call('selectReadinessScenario', (string) $disabledScenario->id)
+        ->assertSeeText('Сценарий выключен.')->assertSeeText('Можно поставить в очередь: 0');
+    $card->call('selectReadinessScenario', (string) $feedbackScenario->id)
+        ->assertSeeText('Можно поставить в очередь: 2')->assertDontSeeText('Сценарий выключен.');
+    expect(ClientMessage::where('kind', 'after_game')->count())->toBe(0);
     Http::fake(['api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]])]);
     $this->artisan('clients:deliver')->assertSuccessful();
     $this->artisan('clients:deliver')->assertSuccessful();
     $url = route('play.feedback.show', $row);
     expect(ClientMessage::where('kind', 'after_game')->where('status', 'sent')->pluck('participant_id')->all())->toBe([$captain->id, $member->id]);
+    $card->call('$refresh')->assertSeeText('Можно поставить в очередь: 0')->assertSeeText('Принято мессенджером · 2');
     Http::assertSentCount(2);
     foreach ([$captain, $member] as $recipient) {
         Http::assertSent(fn (Request $request) => $request['chat_id'] === $recipient->messenger_id && str_contains($request['text'], $url));

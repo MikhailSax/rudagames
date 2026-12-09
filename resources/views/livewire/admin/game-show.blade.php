@@ -210,6 +210,7 @@
     </flux:card>
 
     @include('livewire.admin.partials.website-registrations')
+    @include('livewire.admin.partials.feedback-readiness')
     @if (! $game->isUpcoming() && $game->cancelled_at === null)
         @include('livewire.admin.partials.attendance-messages')
     @endif
@@ -224,9 +225,10 @@
             <flux:table container:class="min-w-0 max-w-full [&>ui-table-scroll-area]:relative [&>ui-table-scroll-area]:block">
                 <flux:table.columns>
                     <flux:table.column>Команда</flux:table.column>
-                    <flux:table.column>Капитан</flux:table.column>
+                    <flux:table.column>Контакт при записи</flux:table.column>
                     <flux:table.column>Телефон</flux:table.column>
                     <flux:table.column>Email</flux:table.column>
+                    <flux:table.column>Текущий капитан команды</flux:table.column>
                     <flux:table.column>В базе CRM</flux:table.column>
                     <flux:table.column>Заявка</flux:table.column>
                 </flux:table.columns>
@@ -237,14 +239,17 @@
                             <flux:table.cell>
                                 <div class="font-medium">{{ $registration->team_name ?? '—' }}</div>
                             </flux:table.cell>
-                            <flux:table.cell>{{ $registration->captain_name ?? $registration->registrant_name ?? '—' }}</flux:table.cell>
-                            <flux:table.cell>{{ $registration->smsPhone() ?? '—' }}</flux:table.cell>
+                            <flux:table.cell>{{ $registration->registrant_name ?: ($registration->captain_name ?: 'Не указан') }}</flux:table.cell>
+                            <flux:table.cell>{{ $registration->registrant_phone ?: ($registration->captain_phone ?: 'Не указан') }}</flux:table.cell>
                             <flux:table.cell>
-                                <flux:text size="sm" variant="subtle">{{ $registration->captain_email ?? $registration->registrant_email ?? '—' }}</flux:text>
+                                <flux:text size="sm" variant="subtle">{{ $registration->registrant_email ?: ($registration->captain_email ?: 'Не указан') }}</flux:text>
+                            </flux:table.cell>
+                            <flux:table.cell>
+                                @include('livewire.admin.partials.registration-current-captain', ['team' => $registration->team])
                             </flux:table.cell>
                             <flux:table.cell>
                                 @if ($registration->team)
-                                    <flux:badge size="sm" color="green">{{ $registration->team->current_name }}</flux:badge>
+                                    <flux:link :href="route('admin.teams', ['team' => $registration->team_id])" wire:navigate>{{ $registration->team->current_name }}</flux:link>
                                 @else
                                     <flux:badge size="sm" color="zinc">новая</flux:badge>
                                 @endif

@@ -14,7 +14,7 @@ use App\Models\Team;
 use App\Models\Venue;
 use App\Services\ClientCommunications\AfterGameMessages;
 use App\Services\ClientCommunications\AttendanceReport;
-use App\Services\ClientCommunications\ClientOutbox;
+use App\Services\GameFeedbackReadiness;
 use App\Services\PlayedGames;
 use App\Support\RussianPhone;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -78,6 +78,10 @@ class GameShow extends Component
 
     public ?string $attendanceStatus = null;
 
+    public ?int $readinessScenarioId = null;
+
+    public ?int $readinessRowId = null;
+
     public function mount(): void
     {
         $this->game->load(['product', 'category', 'venueRecord']);
@@ -136,13 +140,43 @@ class GameShow extends Component
             ->orderBy('id')->get()->filter(fn (MessageScenario $scenario) => $scenario->scheduledAt($this->game)?->lte(now('UTC')));
     }
 
+    #[Computed]
+    public function readinessScenarios(): EloquentCollection
+    {
+        return MessageScenario::query()->where('event', MessageScenario::AFTER_GAME)->orderBy('id')->get();
+    }
+
+    #[Computed]
+    public function readiness(): array
+    {
+        $scenarios = $this->readinessScenarios;
+        $scenario = $scenarios->find($this->readinessScenarioId)
+            ?? $scenarios->firstWhere('default_key', MessageScenario::FEEDBACK_DEFAULT)
+            ?? $scenarios->first();
+
+        return app(GameFeedbackReadiness::class)->forGame($this->game, $this->reportRows, $scenario, $this->readinessRowId)
+            + ['scenario_id' => $scenario?->id];
+    }
+
+    public function toggleReadinessDetails(int $rowId): void
+    {
+        $this->readinessRowId = $this->readinessRowId === $rowId ? null : $rowId;
+    }
+
+    public function selectReadinessScenario(int $scenarioId): void
+    {
+        abort_unless($this->readinessScenarios->contains('id', $scenarioId), 404);
+        $this->readinessScenarioId = $scenarioId;
+        unset($this->readiness);
+    }
+
     public function confirmAttendance(AttendanceReport $reports): void
     {
         abort_if($this->game->isUpcoming() || $this->game->cancelled_at !== null, 422);
         $reports->confirm($this->game, $this->game->participations()->pluck('id')->all());
         $this->game->refresh();
         $this->attendanceStatus = 'Отчёт подтверждён.';
-        unset($this->reportRows, $this->afterGameScenarios);
+        unset($this->reportRows, $this->afterGameScenarios, $this->readiness);
     }
 
     public function matchReportRow(int $rowId, string $registrationId, AttendanceReport $reports): void
@@ -150,29 +184,7 @@ class GameShow extends Component
         abort_unless($registrationId === '' || ctype_digit($registrationId), 422);
         $reports->match($this->game, $rowId, $registrationId === '' ? null : (int) $registrationId);
         $this->resetErrorBag('report_match');
-        unset($this->reportRows);
-    }
-
-    public function reportRecipientStatus(GameParticipation $row): string
-    {
-        if ($row->players_count === 0) {
-            return 'Подтверждённая неявка';
-        }
-
-        $recipients = app(AfterGameMessages::class)->recipients($this->game, $row);
-        $outbox = app(ClientOutbox::class);
-        if (! app(PlayedGames::class)->covers($this->game)) {
-            $recipient = $recipients->first();
-
-            return $recipient === null ? 'Нужно сопоставить с заявкой'
-                : ($outbox->problem($recipient, 'after_game') ?? 'Капитан доступен для отправки');
-        }
-        if ($recipients->isEmpty()) {
-            return 'Нет получателей для отправки';
-        }
-        $available = $recipients->filter(fn ($recipient) => $outbox->problem($recipient, 'after_game') === null)->count();
-
-        return 'Доступно для отправки: '.$available.' из '.$recipients->count();
+        unset($this->reportRows, $this->readiness);
     }
 
     public function queueAfterGame(int $scenarioId, AfterGameMessages $messages): void
@@ -180,6 +192,7 @@ class GameShow extends Component
         $this->game->refresh();
         $scenario = MessageScenario::query()->where('event', MessageScenario::AFTER_GAME)->where('enabled', true)->findOrFail($scenarioId);
         $queued = $messages->queue($this->game, $scenario, manual: true);
+        unset($this->readiness);
         $this->attendanceStatus = $queued > 0 ? 'Сообщений в очереди: '.$queued : 'Нет получателей для отправки по этому сценарию.';
     }
 
@@ -259,7 +272,7 @@ class GameShow extends Component
     #[Computed]
     public function registrations()
     {
-        return RudaRegistration::with('team')
+        return RudaRegistration::with('team.captainParticipant')
             ->where('game_id', $this->game->id)
             ->orderBy('created_at')
             ->get();

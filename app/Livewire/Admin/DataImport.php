@@ -38,6 +38,8 @@ class DataImport extends Component
     /** @var array<int, bool> */
     public array $confirmed = [];
 
+    public bool $showMatched = false;
+
     public function preview(TeamsGamesImportService $importer): void
     {
         $this->validate([
@@ -56,7 +58,7 @@ class DataImport extends Component
         Cache::store('database')->put($this->batchKey(), [
             'rows' => $rows, 'stats' => $importer->summary($rows), 'applied' => false,
         ], now()->addHours(2));
-        $this->file = null;
+        $this->reset(['file', 'selected', 'confirmed', 'showMatched']);
         unset($this->review);
     }
 
@@ -110,7 +112,7 @@ class DataImport extends Component
 
     public function resetImport(): void
     {
-        $this->reset(['file', 'batch', 'selected', 'confirmed']);
+        $this->reset(['file', 'batch', 'selected', 'confirmed', 'showMatched']);
         $this->resetErrorBag();
         unset($this->review);
     }

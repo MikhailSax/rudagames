@@ -51,6 +51,13 @@ class TeamsCrud extends Component
 
     public ?int $newCaptain = null;
 
+    public function mount(): void
+    {
+        if ($teamId = request()->integer('team')) {
+            $this->edit($teamId);
+        }
+    }
+
     // --- История коммуникаций (Модуль 7) ---
     public ?int $historyTeamId = null;
 
@@ -141,9 +148,10 @@ class TeamsCrud extends Component
     public function editingTeam(): ?Team
     {
         return $this->editingId === null ? null : Team::query()->active()
-            ->whereNotNull('captain_participant_id')->with([
-                'captainParticipant:id,name', 'members:id,name', 'accessRequests' => fn ($requests) => $requests
-                    ->pending()->where('kind', TeamAccessRequest::JOIN)->with('participant:id,name'),
+            ->with([
+                'captainParticipant', 'members' => fn ($members) => $members->orderBy('participants.name')->orderBy('participants.id'),
+                'accessRequests' => fn ($requests) => $requests
+                    ->pending()->where('kind', TeamAccessRequest::JOIN)->with('participant')->oldest('id'),
             ])->find($this->editingId);
     }
 

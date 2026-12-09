@@ -9,9 +9,9 @@ class GameFeedback extends Model
 {
     protected $table = 'game_feedback';
 
-    protected $fillable = ['game_id', 'team_id', 'participant_id', 'rating', 'comment', 'processed_at', 'edited'];
+    protected $fillable = ['game_id', 'team_id', 'participant_id', 'rating', 'comment', 'processed_at', 'edited', 'needs_reply'];
 
-    protected $casts = ['rating' => 'integer', 'edited' => 'boolean', 'processed_at' => 'datetime'];
+    protected $casts = ['rating' => 'integer', 'edited' => 'boolean', 'processed_at' => 'datetime', 'needs_reply' => 'boolean'];
 
     public function game(): BelongsTo
     {
@@ -23,6 +23,7 @@ class GameFeedback extends Model
         return $this->belongsTo(Team::class);
     }
 
+    /** @return BelongsTo<Participant, $this> */
     public function participant(): BelongsTo
     {
         return $this->belongsTo(Participant::class);

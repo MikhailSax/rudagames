@@ -120,6 +120,38 @@
                 @endif
             </div>
 
+            @if ($editingId)
+                <section class="space-y-3 border-t border-zinc-200 pt-4 dark:border-zinc-700">
+                    <flux:heading>Аккаунты личного кабинета</flux:heading>
+                    <flux:text>{{ $name ?: 'Игрок' }} · карточка №{{ $editingId }} · {{ $phone ?: 'телефон не указан' }}</flux:text>
+                    @forelse ($this->linkedParticipants as $account)
+                        <div wire:key="linked-account-{{ $account->id }}" class="flex flex-wrap items-center justify-between gap-2">
+                            <flux:link :href="route('admin.client-chat', ['contact' => $account->id])" wire:navigate>
+                                {{ $account->name ?: 'Без имени' }} · {{ $account->provider->label() }} · №{{ $account->id }} · {{ $account->phone ?: 'без телефона' }}
+                            </flux:link>
+                            <flux:button size="sm" wire:click="unlinkParticipant({{ $account->id }})" wire:confirm="Удалить связь с этим аккаунтом?">Отвязать</flux:button>
+                        </div>
+                    @empty
+                        <flux:text>Связанных аккаунтов пока нет.</flux:text>
+                    @endforelse
+                    <flux:input wire:model.live.debounce.300ms="participantSearch" label="Найти свободный аккаунт" placeholder="Имя, телефон или № аккаунта" maxlength="100" />
+                    <flux:error name="participantLink" />
+                    @if (trim($participantSearch) !== '')
+                        <div class="max-h-52 space-y-3 overflow-y-auto">
+                            @forelse ($this->matchingParticipants as $account)
+                                <div wire:key="account-link-option-{{ $account->id }}" class="flex flex-wrap items-center justify-between gap-2">
+                                    <flux:text class="wrap-anywhere">{{ $account->name ?: 'Без имени' }} · {{ $account->provider->label() }} · №{{ $account->id }} · {{ $account->phone ?: 'без телефона' }}</flux:text>
+                                    <flux:button size="sm" wire:click="linkParticipant({{ $account->id }})"
+                                        wire:confirm="Связать аккаунт №{{ $account->id }} с карточкой игрока №{{ $editingId }}?">Связать</flux:button>
+                                </div>
+                            @empty
+                                <flux:text>Свободные аккаунты не найдены.</flux:text>
+                            @endforelse
+                        </div>
+                    @endif
+                </section>
+            @endif
+
             <div class="flex justify-end gap-2">
                 <flux:modal.close>
                     <flux:button variant="filled">Отмена</flux:button>

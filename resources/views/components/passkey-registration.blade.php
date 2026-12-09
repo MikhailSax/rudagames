@@ -31,7 +31,7 @@
                 { pattern: /Windows/, name: 'Windows' },
             ].find(({ pattern }) => pattern.test(ua))?.name;
 
-            return [browser, os].filter(Boolean).join(' on ') || '';
+            return [browser, os].filter(Boolean).join(' · ');
         },
         init() {
             this.name = this.getDefaultPasskeyName();
@@ -51,8 +51,13 @@
                 this.showForm = false;
                 await $wire.loadPasskeys();
             } catch (e) {
-                if (e.constructor?.name !== 'UserCancelledError') {
-                    this.error = e.message;
+                if (e.name !== 'UserCancelledError') {
+                    const messages = @js([
+                        'PasskeyExistsError' => __('This device is already registered as a passkey.'),
+                        'InvalidDomainError' => __('Passkeys are unavailable on this domain.'),
+                        'NotSupportedError' => __('Passkeys are not supported in this browser.'),
+                    ]);
+                    this.error = messages[e.name] ?? @js(__('Passkey operation failed. Try again or use your password.'));
                 }
             } finally {
                 this.loading = false;

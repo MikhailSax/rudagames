@@ -182,9 +182,36 @@
             @if ($editingTeam = $this->editingTeam)
                 @php($candidates = $editingTeam->members->toBase()->concat($editingTeam->accessRequests->pluck('participant'))->unique('id')->where('id', '!=', $editingTeam->captain_participant_id))
                 <div class="space-y-3 border-t border-zinc-200 pt-4 dark:border-zinc-700">
-                    <flux:heading>Доступ к команде</flux:heading>
-                    <flux:text>Капитан в личном кабинете: {{ $editingTeam->captainParticipant->name ?: 'Участник №'.$editingTeam->captain_participant_id }}</flux:text>
-                    @if ($candidates->isNotEmpty())
+                    <flux:heading level="3">Состав команды</flux:heading>
+                    <ul class="space-y-2">
+                        @forelse (collect([$editingTeam->captainParticipant])->filter()->concat($editingTeam->members) as $account)
+                            <li wire:key="roster-account-{{ $account->id }}" class="flex flex-wrap items-center justify-between gap-2">
+                                <flux:text class="wrap-anywhere">{{ $account->name ?: 'Без имени' }} · {{ $account->id === $editingTeam->captain_participant_id ? 'Капитан' : 'Участник' }} · {{ $account->provider->label() }} · №{{ $account->id }}</flux:text>
+                                <span class="flex flex-wrap gap-3">
+                                    <flux:link :href="route('admin.client-chat', ['contact' => $account->id])" wire:navigate>Открыть чат</flux:link>
+                                    @if ($account->player_id)
+                                        <flux:link :href="route('admin.players', ['player' => $account->player_id])" wire:navigate>Карточка игрока</flux:link>
+                                    @endif
+                                </span>
+                            </li>
+                        @empty
+                            <li><flux:text>У команды пока нет участников с аккаунтом и связанного капитана.</flux:text></li>
+                        @endforelse
+                    </ul>
+                    @if ($editingTeam->accessRequests->isNotEmpty())
+                        <flux:heading level="3">Ожидают вступления</flux:heading>
+                        <ul class="space-y-2">
+                            @foreach ($editingTeam->accessRequests as $access)
+                                <li class="wrap-anywhere">
+                                    {{ $access->participant->name ?: 'Без имени' }} · {{ $access->participant->provider->label() }} · №{{ $access->participant_id }}
+                                    @if ($access->explanation)
+                                        <flux:text>{{ $access->explanation }}</flux:text>
+                                    @endif
+                                </li>
+                            @endforeach
+                        </ul>
+                    @endif
+                    @if ($editingTeam->captainParticipant && $candidates->isNotEmpty())
                         <flux:select wire:model="newCaptain" label="Новый капитан">
                             <flux:select.option value="">Выберите аккаунт</flux:select.option>
                             @foreach ($candidates as $member)

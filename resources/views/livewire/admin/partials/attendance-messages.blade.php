@@ -1,4 +1,4 @@
-<flux:card class="space-y-4">
+<flux:card id="attendance-report" class="scroll-mt-4 space-y-4">
     <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
             <flux:heading size="lg">Итоговый отчёт и сообщения после игры</flux:heading>
@@ -18,7 +18,11 @@
                 <div wire:key="report-team-{{ $row->id }}" class="grid items-center gap-2 rounded-lg border border-zinc-200 p-3 sm:grid-cols-2 dark:border-zinc-700">
                     <div class="min-w-0">
                         <p class="font-semibold wrap-break-word">{{ $row->team_name_at_time }} · {{ $row->players_count }} чел.</p>
-                        <flux:text>{{ $this->reportRecipientStatus($row) }}</flux:text>
+                        @if ($row->players_count === 0)
+                            <flux:text>Подтверждённая неявка</flux:text>
+                        @elseif (! $row->websiteRegistration && ! $row->team?->captainParticipant)
+                            <flux:text>Нужно сопоставить с заявкой, если она есть.</flux:text>
+                        @endif
                     </div>
                     <flux:select wire:change="matchReportRow({{ $row->id }}, $event.target.value)" aria-label="Заявка на игру для команды {{ $row->team_name_at_time }}">
                         <flux:select.option value="">Без сопоставленной заявки</flux:select.option>
