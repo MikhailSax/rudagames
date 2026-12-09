@@ -3,9 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\Game;
+use App\Models\Participant;
 use App\Services\ClientCommunications\ClientInbox;
 use App\Services\ParticipantAuth\OAuthClient;
 use App\Services\ParticipantAuth\Provider;
+use App\Services\RegistrationNotifications\Messenger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -53,7 +55,7 @@ class ParticipantAuthController
             ->withHeaders(['Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer']);
     }
 
-    public function callback(Provider $provider, Request $request, OAuthClient $client, ClientInbox $inbox): RedirectResponse
+    public function callback(Provider $provider, Request $request, OAuthClient $client, ClientInbox $inbox, Messenger $messenger): RedirectResponse
     {
         $attempt = $request->session()->get(self::ATTEMPT);
         $parameters = $this->callbackParameters($provider, $request);
@@ -86,6 +88,12 @@ class ParticipantAuthController
         }
 
         $participant = $inbox->login($provider, $identity);
+        $checkedAt = now()->timestamp;
+        if ($provider === Provider::VK && in_array($participant->notification_status, [Participant::UNCONFIRMED, Participant::AWAITING_CHANNEL], true)
+            && $messenger->vkHasPermission($participant->messenger_id ?? $participant->provider_subject)) {
+            $inbox->setPermission($provider, $participant->messenger_id ?? $participant->provider_subject, true, $checkedAt);
+            $participant->refresh();
+        }
 
         Auth::guard('participant')->login($participant);
 

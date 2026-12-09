@@ -36,19 +36,20 @@ class NotificationChannel
         return ['url' => $participant->provider === Provider::Telegram ? $chatUrl.'?start='.$code : $chatUrl, 'code' => $code];
     }
 
-    public function confirmLink(Provider $provider, string $code, string $sender): void
+    public function confirmLink(Provider $provider, string $code, string $sender, bool $vkWidget = false): void
     {
         if (! preg_match('/^play_[A-Za-z0-9]{32}$/D', $code) || ! preg_match('/^[1-9][0-9]{0,31}$/D', $sender)) {
             return;
         }
 
-        DB::transaction(function () use ($provider, $code, $sender): void {
+        DB::transaction(function () use ($provider, $code, $sender, $vkWidget): void {
             $participant = Participant::query()->where('provider', $provider->value)
                 ->where('notification_link_hash', hash('sha256', $code))
                 ->where('notification_link_expires_at', '>', now())
                 ->lockForUpdate()->first();
 
-            if ($participant === null || ($provider === Provider::Telegram && $participant->messenger_id !== $sender)) {
+            if ($participant === null || ($provider === Provider::Telegram && $participant->messenger_id !== $sender)
+                || ($vkWidget && ($participant->messenger_id ?? $participant->provider_subject) !== $sender)) {
                 return;
             }
 

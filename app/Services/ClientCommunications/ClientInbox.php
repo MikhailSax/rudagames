@@ -25,11 +25,18 @@ class ClientInbox
             }
 
             $contact = array_filter(['name' => $identity['name'], 'messenger_id' => $sender], fn ($value) => $value !== null);
-            if ($participant === null) {
-                return Participant::query()->firstOrCreate($identifiers, $contact);
-            }
-
+            $participant ??= Participant::query()->firstOrCreate($identifiers, $contact);
+            $firstLogin = $participant->wasRecentlyCreated || str_starts_with($participant->provider_subject, 'chat:');
             $participant->fill($identifiers + $contact)->save();
+
+            if ($firstLogin) {
+                $participant->clientMessages()->firstOrCreate(['event_key' => "welcome:{$participant->id}"], [
+                    'kind' => 'welcome',
+                    'body' => 'Ваш личный кабинет «Улан-Удэнские квизы» создан. Здесь будут подтверждения записи и напоминания. Если есть вопрос, ответьте на это сообщение.',
+                    'status' => 'blocked',
+                    'occurred_at' => now('UTC'),
+                ]);
+            }
 
             return $participant;
         }, attempts: 3);
@@ -69,26 +76,34 @@ class ClientInbox
         }, attempts: 3);
     }
 
-    public function setPermission(Provider $provider, string $sender, bool $allowed): void
+    public function setPermission(Provider $provider, string $sender, bool $allowed, ?int $timestamp = null): void
     {
-        DB::transaction(function () use ($provider, $sender, $allowed): void {
+        DB::transaction(function () use ($provider, $sender, $allowed, $timestamp): void {
             $participant = $this->bySender($provider, $sender);
             if ($participant === null) {
                 return;
             }
 
+            $time = $timestamp !== null && $timestamp > 0
+                ? Carbon::createFromTimestamp(min($timestamp, now()->timestamp), 'UTC') : now('UTC');
+            if ($participant->chat_revoked_at?->gt($time) || $participant->chat_allowed_at?->gt($time)) {
+                return;
+            }
+
             $participant->forceFill([
                 'messenger_id' => $sender,
-                'chat_allowed_at' => $allowed ? now('UTC') : null,
-                'chat_revoked_at' => $allowed ? null : now('UTC'),
+                'chat_allowed_at' => $allowed ? $time : null,
+                'chat_revoked_at' => $allowed ? null : $time,
             ]);
-            $this->saveMessengerState($participant);
+            $this->saveMessengerState($participant, $allowed);
         }, attempts: 3);
     }
 
-    private function saveMessengerState(Participant $participant): void
+    private function saveMessengerState(Participant $participant, bool $nativePermission = false): void
     {
-        if ($participant->notification_status === Participant::AWAITING_CHANNEL && $participant->hasAvailableMessengerChat()) {
+        if (($participant->notification_status === Participant::AWAITING_CHANNEL
+                || ($nativePermission && $participant->needsNotificationChoice()))
+            && $participant->hasAvailableMessengerChat()) {
             $this->notifications->setConsent($participant, true);
 
             return;

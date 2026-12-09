@@ -27,6 +27,10 @@
         @endforeach
     </nav>
 
+    @if ($section === 'games')
+        <x-public-games.vk-notifications :participant="$participant" />
+    @endif
+
     @if (session('play_status'))
         <p role="status" class="mt-4 text-sm font-semibold text-slate-700">{{ session('play_status') }}</p>
     @endif

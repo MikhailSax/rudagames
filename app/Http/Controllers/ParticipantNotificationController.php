@@ -6,7 +6,9 @@ use App\Models\Game;
 use App\Models\Participant;
 use App\Services\ClientCommunications\ClientInbox;
 use App\Services\ParticipantAuth\Provider;
+use App\Services\RegistrationNotifications\Messenger;
 use App\Services\RegistrationNotifications\NotificationChannel;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -14,6 +16,30 @@ use Illuminate\Support\Facades\DB;
 
 class ParticipantNotificationController
 {
+    public function vkWidget(Request $request, NotificationChannel $channel, Messenger $messenger): JsonResponse
+    {
+        $participant = $request->user('participant');
+        abort_unless($participant instanceof Participant && $participant->provider === Provider::VK, 403);
+        abort_unless($messenger->configured(Provider::VK) && config('services.participant_notifications.vk.callback_secret'), 503);
+
+        $result = DB::transaction(function () use ($participant, $channel, $request): array {
+            $locked = Participant::query()->lockForUpdate()->findOrFail($participant->id);
+            if ($locked->notification_status === Participant::ENABLED && $locked->hasAvailableMessengerChat()) {
+                return ['connected' => true];
+            }
+
+            if ($request->isMethod('GET') || ! in_array($locked->notification_status, [Participant::UNCONFIRMED, Participant::AWAITING_CHANNEL], true)) {
+                return ['connected' => false];
+            }
+
+            $link = $channel->connect($locked);
+
+            return ['connected' => false, 'key' => $link['code'] ?? null, 'group' => (string) config('services.participant_notifications.vk.group_id')];
+        }, attempts: 3);
+
+        return response()->json($result)->header('Cache-Control', 'no-store');
+    }
+
     public function update(Request $request, NotificationChannel $channel): RedirectResponse
     {
         $participant = $request->user('participant');
@@ -147,8 +173,13 @@ class ParticipantNotificationController
             }
         } elseif ($type === 'message_deny' || $type === 'message_allow') {
             $sender = $request->input('object.user_id');
+            $key = $request->input('object.key');
             if (is_int($sender) && $sender > 0) {
-                $inbox->setPermission(Provider::VK, (string) $sender, $type === 'message_allow');
+                if ($type === 'message_allow' && is_string($key) && str_starts_with($key, 'play_')) {
+                    $channel->confirmLink(Provider::VK, $key, (string) $sender, vkWidget: true);
+                } else {
+                    $inbox->setPermission(Provider::VK, (string) $sender, $type === 'message_allow');
+                }
             }
         }
 

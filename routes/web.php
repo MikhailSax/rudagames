@@ -52,6 +52,8 @@ Route::post('/play/notifications', [ParticipantNotificationController::class, 'u
     ->middleware('throttle:10,1')->name('play.notifications');
 Route::post('/play/notifications/onboarding', [ParticipantNotificationController::class, 'onboarding'])
     ->middleware('throttle:10,1')->name('play.notifications.onboarding');
+Route::match(['get', 'post'], '/play/notifications/vk', [ParticipantNotificationController::class, 'vkWidget'])
+    ->middleware('throttle:30,1')->name('play.notifications.vk');
 Route::post('/play/vk/webhook', [ParticipantNotificationController::class, 'vkCallback'])->name('play.vk.webhook');
 Route::post('/play/logout', [ParticipantAuthController::class, 'logout'])->block(35, 18)->name('play.logout');
 Route::get('/play/auth/{provider}/redirect', [ParticipantAuthController::class, 'redirect'])

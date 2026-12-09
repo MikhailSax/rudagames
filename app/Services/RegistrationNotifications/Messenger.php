@@ -8,6 +8,7 @@ use App\Models\RegistrationDelivery;
 use App\Services\ParticipantAuth\Provider;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 
@@ -123,10 +124,7 @@ class Messenger
 
         $credentials = ['access_token' => $token, 'v' => '5.199'];
         try {
-            $permission = $this->http()->asForm()->post('https://api.vk.com/method/messages.isMessagesFromGroupAllowed', $credentials + [
-                'group_id' => $group,
-                'user_id' => $recipient,
-            ]);
+            $permission = $this->vkPermissionResponse($recipient, $group, $credentials);
             $allowed = $permission->json('response.is_allowed');
             if (! $permission->ok() || $permission->json('error') !== null || ! in_array($allowed, [0, 1, false, true], true)) {
                 return $this->vkFailure($permission->json('error.error_code', $permission->status()));
@@ -163,6 +161,33 @@ class Messenger
         }
 
         return $this->vkFailure($response->json('error.error_code', $response->status()));
+    }
+
+    public function vkHasPermission(string $recipient): bool
+    {
+        if (! $this->configured(Provider::VK) || ! preg_match('/^[1-9][0-9]{0,31}$/D', $recipient)) {
+            return false;
+        }
+
+        try {
+            $response = $this->vkPermissionResponse($recipient, (string) config('services.participant_notifications.vk.group_id'), [
+                'access_token' => (string) config('services.participant_notifications.vk.group_token'),
+                'v' => '5.199',
+            ]);
+
+            return $response->ok() && $response->json('error') === null
+                && in_array($response->json('response.is_allowed'), [1, true], true);
+        } catch (ConnectionException) {
+            return false;
+        }
+    }
+
+    private function vkPermissionResponse(string $recipient, string $group, array $credentials): Response
+    {
+        return $this->http()->asForm()->post('https://api.vk.com/method/messages.isMessagesFromGroupAllowed', $credentials + [
+            'group_id' => $group,
+            'user_id' => $recipient,
+        ]);
     }
 
     private function vkPhoto(string $recipient, string $photo, array $credentials): ?string

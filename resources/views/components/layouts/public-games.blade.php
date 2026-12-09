@@ -37,12 +37,5 @@
             @endauth
             {{ $slot }}
         </main>
-        @auth('participant')
-            @if (request()->routeIs('play.account', 'games.show') && auth('participant')->user()->needsNotificationChoice())
-                <x-public-games.notification-choice
-                    :game-id="request()->routeIs('games.show') ? request()->route('game') : request()->integer('game')"
-                    :section="request()->routeIs('play.account') ? request()->query('section', 'games') : null" />
-            @endif
-        @endauth
     </body>
 </html>

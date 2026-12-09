@@ -86,7 +86,7 @@ test('telegram verifies the signed identity and returns the captain to their sel
     $this->assertGuest('web');
     $this->assertDatabaseHas('participants', ['provider_subject' => 'participant-100', 'messenger_id' => '951002', 'notification_status' => 'unconfirmed']);
     $this->assertDatabaseCount('game_registrations', 0);
-    $this->get(route('games.show', $game))->assertOk()->assertSeeText('Получать сообщения об играх?');
+    $this->get(route('games.show', $game))->assertOk()->assertDontSeeText('Получать сообщения об играх?');
     Http::assertSent(fn (Request $request) => $request->url() === 'https://oauth.telegram.org/token'
         && $request['code_verifier'] === $verifier && $request->hasHeader('Authorization', 'Basic '.base64_encode('12345:test-secret')));
 

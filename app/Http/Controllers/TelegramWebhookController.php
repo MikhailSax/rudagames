@@ -26,7 +26,8 @@ class TelegramWebhookController
         $memberStatus = data_get($membership, 'new_chat_member.status');
         if ($expectedSecret && data_get($membership, 'chat.type') === 'private'
             && is_int($memberChatId) && $memberChatId > 0 && in_array($memberStatus, ['member', 'left', 'kicked'], true)) {
-            $inbox->setPermission(Provider::Telegram, (string) $memberChatId, $memberStatus === 'member');
+            $date = data_get($membership, 'date');
+            $inbox->setPermission(Provider::Telegram, (string) $memberChatId, $memberStatus === 'member', is_int($date) ? $date : null);
 
             return response()->noContent();
         }
@@ -37,8 +38,11 @@ class TelegramWebhookController
         $private = $expectedSecret && ($message['chat']['type'] ?? null) === 'private'
             && is_int($chatId) && $chatId > 0 && $chatId === ($message['from']['id'] ?? null);
 
-        if ($private && (is_array($message['write_access_allowed'] ?? null) || in_array($text, ['/start', '/start organizer'], true))) {
-            $inbox->setPermission(Provider::Telegram, (string) $chatId, true);
+        $website = $message['connected_website'] ?? null;
+        $connectedHere = is_string($website) && $website === parse_url((string) config('app.url'), PHP_URL_HOST);
+        if ($private && ($connectedHere || is_array($message['write_access_allowed'] ?? null) || in_array($text, ['/start', '/start organizer'], true))) {
+            $date = $message['date'] ?? null;
+            $inbox->setPermission(Provider::Telegram, (string) $chatId, true, is_int($date) ? $date : null);
         } elseif (preg_match('/^\/start (play_[A-Za-z0-9]{32})$/D', $text, $match)) {
             if ($private) {
                 $notifications->confirmLink(Provider::Telegram, $match[1], (string) $chatId);

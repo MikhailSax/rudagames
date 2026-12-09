@@ -25,8 +25,11 @@ class ClientOutbox
         if ($kind === 'campaign' && $participant->marketing_consent_at === null) {
             return 'Клиент не подписан на рассылку';
         }
-        if (in_array($kind, ['after_game', 'feedback'], true) && $participant->notification_status !== Participant::ENABLED) {
+        if (in_array($kind, ['after_game', 'feedback', 'welcome'], true) && $participant->notification_status !== Participant::ENABLED) {
             return 'Клиент не включил уведомления об играх';
+        }
+        if ($kind === 'welcome' && ! $participant->hasAvailableMessengerChat()) {
+            return 'Клиент ещё не подключил диалог в мессенджере';
         }
         if ($kind === 'after_game' && ! config('games.delivery_enabled')) {
             return 'Отправка уведомлений об играх выключена';
@@ -44,6 +47,14 @@ class ClientOutbox
         if ($gameMessagesEnabled) {
             $afterGame->queueDue();
         }
+
+        $welcome = ClientMessage::query()->where('kind', 'welcome');
+        (clone $welcome)->whereIn('status', ['blocked', 'pending'])->where('occurred_at', '<=', now('UTC')->subDay())
+            ->update(['status' => 'skipped', 'last_error' => 'event_expired', 'next_attempt_at' => null]);
+        $welcome->where('status', 'blocked')->whereHas('participant', fn ($query) => $query
+            ->where('notification_status', Participant::ENABLED)->whereNotNull('messenger_id')->whereNull('chat_revoked_at')
+            ->where(fn ($permission) => $permission->whereNotNull('chat_allowed_at')->orWhereNotNull('last_inbound_at')))
+            ->update(['status' => 'pending', 'next_attempt_at' => now('UTC'), 'last_error' => null]);
 
         $expired = ClientMessage::query()->where('status', 'sending')->where('claimed_at', '<=', now('UTC')->subMinutes(3));
         (clone $expired)->whereHas('participant', fn ($query) => $query->where('provider', Provider::Telegram->value))
@@ -73,6 +84,11 @@ class ClientOutbox
     private function deliver(ClientMessage $message, AfterGameMessages $afterGame): void
     {
         $participant = $message->participant;
+        if ($message->kind === 'welcome' && ! $this->messenger->configured($participant->provider)) {
+            $this->finish($message, 'pending', 'channel_configuration', 900);
+
+            return;
+        }
         if (($message->kind === 'campaign' && ($message->team?->captain_participant_id !== $participant->id || $message->team?->archived_at !== null))
             || ($message->kind === 'after_game' && ! $afterGame->stillEligible($message))) {
             $this->finish($message, 'skipped', 'audience_changed');

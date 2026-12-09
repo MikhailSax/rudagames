@@ -98,7 +98,8 @@ it('shows authenticated inbound photos, a staff reply and automatic confirmation
     $html = $chat->call('$refresh')->html();
     expect($html)->toContain($game->name, $provider->label(), 'Принято мессенджером', route('admin.client-photo', [$incoming->id, 0]))
         ->toMatch('/Наше фото.*Спасибо за фото.*Подтверждение записи/su');
-    Http::assertSentCount($provider === Provider::Telegram ? 2 : 4);
+    Http::assertSentCount($provider === Provider::Telegram ? 3 : 6);
+    expect($contact->clientMessages()->where('kind', 'welcome')->sole()->status)->toBe('sent');
 })->with([Provider::Telegram, Provider::VK]);
 
 it('opens a Telegram contact on the first direct message and keeps it when that person logs in', function () {
@@ -108,7 +109,7 @@ it('opens a Telegram contact on the first direct message and keeps it when that 
     $after = app(ClientInbox::class)->login(Provider::Telegram, ['provider_subject' => 'oidc-sub', 'name' => 'Капитан', 'messenger_id' => '321']);
     expect($after->id)->toBe($before->id)
         ->and(Participant::count())->toBe(1)
-        ->and($after->clientMessages()->sole()->body)->toBe('Добрый день');
+        ->and($after->clientMessages()->where('kind', 'incoming')->sole()->body)->toBe('Добрый день');
 });
 
 it('sends staff photos and serves them only in the authenticated admin panel', function (Provider $provider) {

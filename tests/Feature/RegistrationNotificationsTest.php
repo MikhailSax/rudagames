@@ -5,6 +5,8 @@ use App\Models\GameRegistration;
 use App\Models\Participant;
 use App\Models\RegistrationDelivery;
 use App\Models\Venue;
+use App\Services\ClientCommunications\ClientInbox;
+use App\Services\ParticipantAuth\Provider;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
@@ -25,7 +27,7 @@ it('returns from onboarding to every account tab and saves the separate announce
     $player = Participant::create(['provider' => 'telegram', 'provider_subject' => 'ready-account', 'messenger_id' => '501']);
     $player->forceFill(['chat_allowed_at' => now()])->save();
     $target = route('play.account', ['section' => $section]);
-    $this->actingAs($player, 'participant')->get($target)->assertSeeHtml('name="section" value="'.$section.'"');
+    $this->actingAs($player, 'participant')->get($target)->assertOk()->assertDontSeeText('Получать сообщения об играх?');
     $this->post(route('play.notifications.onboarding'), ['decision' => $allow ? 'allow' : 'decline', 'section' => $section, 'marketing' => false])
         ->assertRedirect($target);
     expect($player->fresh()->notification_status)->toBe($allow ? Participant::ENABLED : Participant::DISABLED)
@@ -40,14 +42,53 @@ it('falls back to the games tab for an unknown onboarding section', function () 
     expect($player->fresh()->notification_status)->toBe(Participant::DISABLED);
 });
 
-it('offers a checked announcements option once and keeps a refusal even if the chat later opens', function () {
+it('links the VK widget once and only to the VK account that signed in', function () {
+    $participant = Participant::create(['provider' => 'vk', 'provider_subject' => '503']);
+    $widget = route('play.notifications.vk');
+    $this->postJson($widget)->assertForbidden();
+    $this->actingAs($participant, 'participant')->get(route('play.account'))
+        ->assertSeeText('Разрешите ВКонтакте присылать подтверждения и напоминания об играх.');
+    $key = $this->postJson($widget)->assertOk()->assertJson(['group' => '100', 'connected' => false])->json('key');
+    $payload = ['group_id' => 100, 'secret' => 'vk-callback-example', 'type' => 'message_allow'];
+    $this->postJson(route('play.vk.webhook'), $payload + ['object' => ['user_id' => 504, 'key' => $key]])->assertOk();
+    $this->getJson($widget)->assertJson(['connected' => false]);
+    $grant = $payload + ['object' => ['user_id' => 503, 'key' => $key]];
+    $this->postJson(route('play.vk.webhook'), $grant)->assertOk();
+    $this->getJson($widget)->assertJson(['connected' => true]);
+    $payload['type'] = 'message_deny';
+    $this->postJson(route('play.vk.webhook'), $payload + ['object' => ['user_id' => 503]])->assertOk();
+    $this->postJson(route('play.vk.webhook'), $grant)->assertOk();
+    $this->getJson($widget)->assertJson(['connected' => false]);
+
+    expect(Participant::count())->toBe(1);
+});
+
+it('uses Telegram website permission received before login to send exactly one welcome', function () {
+    config(['app.url' => 'https://play.example.test', 'services.telegram.webhook_secret' => 'telegram-secret']);
+    Http::fake(['api.telegram.org/*/sendMessage' => Http::response(['ok' => true, 'result' => ['message_id' => 1]])]);
+    $this->postJson(route('telegram.webhook'), ['message' => [
+        'chat' => ['id' => 456, 'type' => 'private'], 'from' => ['id' => 456], 'connected_website' => 'play.example.test',
+    ]], ['X-Telegram-Bot-Api-Secret-Token' => 'telegram-secret'])->assertNoContent();
+    $inbox = app(ClientInbox::class);
+    $identity = ['provider_subject' => 'telegram-login', 'messenger_id' => '456', 'name' => 'Игрок'];
+    $participant = $inbox->login(Provider::Telegram, $identity);
+    expect($participant->notification_status)->toBe(Participant::ENABLED)
+        ->and($participant->marketing_consent_at)->toBeNull();
+    $inbox->login(Provider::Telegram, $identity);
+    $this->artisan('clients:deliver')->assertSuccessful();
+    $this->artisan('clients:deliver')->assertSuccessful();
+    Http::assertSentCount(1);
+    expect($participant->clientMessages()->where('kind', 'welcome')->sole()->status)->toBe('sent');
+});
+
+it('keeps a refusal even if the chat later opens', function () {
     $captain = Participant::create(['provider' => 'vk', 'provider_subject' => '404']);
     $prompt = route('play.notifications.onboarding');
     $cabinet = route('play.account', ['section' => 'teams']);
     $this->get(route('home'))->assertDontSeeText('Получать сообщения об играх?');
     $this->post($prompt, ['decision' => 'allow'])->assertRedirect(route('play.login'));
     $this->actingAs($captain, 'participant')->get($cabinet)
-        ->assertSeeText('Получать сообщения об играх?')->assertSeeHtml('name="marketing" value="1" class="mt-1 size-4 accent-violet-700" checked');
+        ->assertOk()->assertDontSeeText('Получать сообщения об играх?');
     $this->post($prompt, ['decision' => 'decline', 'marketing' => '1', 'section' => 'teams'])->assertRedirect($cabinet);
     $this->postJson(route('play.vk.webhook'), [
         'type' => 'message_allow', 'group_id' => 100, 'secret' => 'vk-callback-example', 'object' => ['user_id' => 404],
