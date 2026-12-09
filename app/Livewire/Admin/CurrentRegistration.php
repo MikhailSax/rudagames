@@ -5,6 +5,7 @@ namespace App\Livewire\Admin;
 use App\Models\Game;
 use App\Models\GameRegistration;
 use App\Models\RudaRegistration;
+use App\Support\LiteralSubstring;
 use App\Support\RussianPhone;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -60,27 +61,7 @@ class CurrentRegistration extends Component
             return $query;
         }
 
-        $connection = $query->getConnection();
-        $driver = $connection->getDriverName();
-        if ($driver === 'sqlite') {
-            // SQLite's built-in LOWER only handles ASCII.
-            $connection->getReadPdo()->sqliteCreateFunction(
-                'mb_lower',
-                static fn (?string $value): ?string => $value === null ? null : mb_strtolower($value),
-                1,
-            );
-        }
-
-        $pattern = '%'.strtr(mb_strtolower($search), ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
-        $matches = fn (Builder $builder, string $column) => $builder->whereRaw(
-            match ($driver) {
-                'sqlite' => "mb_lower($column) LIKE ? ESCAPE '!'",
-                // Compare exact characters after lowercasing, even with an accent-insensitive collation.
-                'mysql', 'mariadb' => "CAST(LOWER($column) AS BINARY) LIKE ? ESCAPE '!'",
-                default => "LOWER($column) LIKE ? ESCAPE '!'",
-            },
-            [$pattern],
-        );
+        $matches = LiteralSubstring::matching($query->getConnection(), $search);
         $teamNameMatches = fn (Builder $registrations) => $matches($registrations, 'team_name');
 
         return $query->where(fn (Builder $games) => $matches($games, 'name')

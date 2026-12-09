@@ -34,6 +34,66 @@
             </flux:select>
         </div>
 
+        <flux:card>
+            <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
+                <div class="space-y-2">
+                    <flux:input wire:model.live.debounce.300ms="gameSearch" icon="magnifying-glass" clearable
+                        label="Участвовали в играх" placeholder="Поиск по названию игры" autocomplete="off" />
+
+                    @if ($gameResults = $this->gameSearchResults)
+                        <ul aria-label="Результаты поиска игр"
+                            class="max-h-64 divide-y divide-zinc-200 overflow-y-auto rounded-lg border border-zinc-200 dark:divide-zinc-700 dark:border-zinc-700">
+                            @forelse ($gameResults as $game)
+                                @php($isGameSelected = in_array($game->id, $selectedGameIds, true))
+                                <li wire:key="game-result-{{ $game->id }}">
+                                    <button type="button" wire:click="toggleGame({{ $game->id }})"
+                                        aria-pressed="{{ $isGameSelected ? 'true' : 'false' }}"
+                                        class="flex w-full items-center justify-between gap-3 px-3 py-2 text-start hover:bg-zinc-100 aria-pressed:bg-zinc-100 dark:hover:bg-zinc-800 dark:aria-pressed:bg-zinc-800">
+                                        <span class="min-w-0">
+                                            <span class="block text-sm font-medium">{{ $game->name }}</span>
+                                            <span class="block text-xs text-zinc-600 dark:text-zinc-400">
+                                                {{ $game->played_at->format('d.m.Y H:i') }}
+                                                @if ($venue = $game->venueName()) · {{ $venue }} @endif
+                                            </span>
+                                        </span>
+                                        <flux:icon :icon="$isGameSelected ? 'check' : 'plus'" variant="mini" class="shrink-0" />
+                                    </button>
+                                </li>
+                            @empty
+                                <li class="px-3 py-2 text-sm text-zinc-600 dark:text-zinc-400">Игры не найдены.</li>
+                            @endforelse
+                        </ul>
+
+                        @if ($gameResults->hasPages())
+                            <div class="flex justify-between gap-2">
+                                <flux:button size="sm" wire:click="previousPage('gameSearchPage')" :disabled="$gameResults->onFirstPage()">Назад</flux:button>
+                                <flux:button size="sm" wire:click="nextPage('gameSearchPage')" :disabled="! $gameResults->hasMorePages()">Дальше</flux:button>
+                            </div>
+                        @endif
+                    @endif
+
+                    @if ($this->selectedGames->isNotEmpty())
+                        <ul aria-label="Выбранные игры" class="flex flex-wrap gap-2">
+                            @foreach ($this->selectedGames as $game)
+                                <li wire:key="selected-game-{{ $game->id }}" class="min-w-0 max-w-full">
+                                    <flux:badge size="sm" class="max-w-full gap-2 whitespace-normal!">
+                                        <span>{{ $game->name }} · {{ $game->played_at->format('d.m.Y H:i') }}</span>
+                                        <flux:badge.close wire:click="toggleGame({{ $game->id }})" class="shrink-0"
+                                            aria-label="Убрать игру {{ $game->name }}, {{ $game->played_at->format('d.m.Y H:i') }}" />
+                                    </flux:badge>
+                                </li>
+                            @endforeach
+                        </ul>
+                    @endif
+                </div>
+
+                <flux:select wire:model.live="gameMatch" label="Отбор по выбранным играм" :disabled="$selectedGameIds === []">
+                    <flux:select.option value="any">Была хотя бы на одной</flux:select.option>
+                    <flux:select.option value="all">Была на каждой</flux:select.option>
+                </flux:select>
+            </div>
+        </flux:card>
+
         <flux:card class="space-y-4">
             <div class="flex flex-wrap items-center gap-3">
                 <flux:button size="sm" wire:click="selectAll">Выбрать весь сегмент</flux:button>
@@ -83,6 +143,7 @@
             <flux:textarea wire:model="messageText" label="Текст сообщения" description="Подстановка {team} вставляет название команды." rows="4" maxlength="3000" />
             @error('selected') <flux:text class="text-red-600">{{ $message }}</flux:text> @enderror
             <flux:button type="submit" variant="primary" :disabled="$this->selectedCount === 0"
+                wire:loading.attr="disabled" wire:target="toggleGame,gameMatch,send"
                 wire:confirm="Поставить в очередь {{ $this->selectedCount }} сообщений?">Отправить выбранным · {{ $this->selectedCount }}</flux:button>
         </form>
     @endif

@@ -3,12 +3,15 @@
 namespace App\Livewire\Admin;
 
 use App\Models\ClientMessage;
+use App\Models\Game;
 use App\Models\Product;
 use App\Models\Team;
 use App\Services\ClientCommunications\ClientOutbox;
+use App\Support\LiteralSubstring;
 use App\Support\RussianPhone;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Computed;
@@ -27,6 +30,14 @@ class BulkOutreach extends Component
     public string $activityFilter = '';
 
     public string $favoriteProductFilter = '';
+
+    public string $gameSearch = '';
+
+    public string $gameMatch = 'any';
+
+    /** @var list<int> */
+    #[Locked]
+    public array $selectedGameIds = [];
 
     public string $channel = '';
 
@@ -48,10 +59,55 @@ class BulkOutreach extends Component
 
     public function updated(string $property): void
     {
-        if (in_array($property, ['lifecycleFilter', 'activityFilter', 'favoriteProductFilter'], true)) {
-            $this->selected = [];
-            $this->resetPage();
+        if (in_array($property, ['lifecycleFilter', 'activityFilter', 'favoriteProductFilter', 'gameMatch'], true)) {
+            $this->refreshSegment();
         }
+    }
+
+    public function updatedGameSearch(): void
+    {
+        $this->resetPage('gameSearchPage');
+    }
+
+    /** @return Paginator<int, Game>|null */
+    #[Computed]
+    public function gameSearchResults(): ?Paginator
+    {
+        $search = Str::trim($this->gameSearch);
+        if ($search === '') {
+            return null;
+        }
+
+        $query = $this->pastGames();
+        $matches = LiteralSubstring::matching($query->getConnection(), $search);
+
+        return $matches($query, 'name')->with('venueRecord')
+            ->orderByDesc('played_at')->orderByDesc('id')
+            ->simplePaginate(10, pageName: 'gameSearchPage');
+    }
+
+    /** @return Collection<int, Game> */
+    #[Computed]
+    public function selectedGames(): Collection
+    {
+        return Game::query()->whereKey($this->selectedGameIds)->orderByDesc('played_at')->orderByDesc('id')->get();
+    }
+
+    public function toggleGame(int $gameId): void
+    {
+        if ($this->queuedCount !== null) {
+            return;
+        }
+
+        if (in_array($gameId, $this->selectedGameIds, true)) {
+            $this->selectedGameIds = array_values(array_diff($this->selectedGameIds, [$gameId]));
+        } elseif ($this->pastGames()->whereKey($gameId)->exists()) {
+            $this->selectedGameIds[] = $gameId;
+        } else {
+            return;
+        }
+
+        $this->refreshSegment();
     }
 
     #[Computed]
@@ -212,10 +268,34 @@ class BulkOutreach extends Component
 
     private function baseQuery(): Builder
     {
-        return Team::query()->active()->with('captainParticipant')
+        $query = Team::query()->active()->with('captainParticipant')
             ->when($this->lifecycleFilter !== '', fn (Builder $query) => $query->where('lifecycle_stage', $this->lifecycleFilter))
             ->when($this->activityFilter !== '', fn (Builder $query) => $query->where('activity_status', $this->activityFilter))
             ->when($this->favoriteProductFilter !== '', fn (Builder $query) => $query->where('favorite_product_id', $this->favoriteProductFilter));
+
+        if ($this->selectedGameIds === []) {
+            return $query;
+        }
+
+        $games = $this->pastGames()->whereKey($this->selectedGameIds)->select('id');
+        $attended = fn (Builder $participations) => $participations->whereIn('game_id', $games)->where('players_count', '>', 0);
+
+        return $this->gameMatch === 'all'
+            ? $query->whereHas('participations', $attended, '=', count($this->selectedGameIds))
+            : $query->whereHas('participations', $attended);
+    }
+
+    /** @return Builder<Game> */
+    private function pastGames(): Builder
+    {
+        return Game::query()->past()->whereNull('cancelled_at');
+    }
+
+    private function refreshSegment(): void
+    {
+        $this->clearSelection();
+        $this->resetErrorBag('selected');
+        $this->resetPage();
     }
 
     public function render()
