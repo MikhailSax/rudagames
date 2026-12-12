@@ -5,11 +5,15 @@ namespace App\Livewire\Admin;
 use App\Models\Game;
 use App\Models\Participant;
 use App\Models\Player;
+use App\Models\RegistrationDelivery;
 use App\Models\Team;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -22,8 +26,14 @@ class PlayersCrud extends Component
 
     public string $search = '';
 
+    #[Url(as: 'view')]
+    public string $view = 'players';
+
     #[Locked]
     public ?int $editingId = null;
+
+    #[Locked]
+    public ?int $deletingAccountId = null;
 
     public string $name = '';
 
@@ -85,6 +95,74 @@ class PlayersCrud extends Component
     }
 
     #[Computed]
+    public function accounts()
+    {
+        $search = mb_substr(trim($this->search), 0, 100);
+
+        return Participant::query()->with('player:id,name')
+            ->when($search !== '', fn ($accounts) => $accounts->where(function ($query) use ($search): void {
+                $query->where('name', 'like', "%{$search}%")
+                    ->orWhere('phone', 'like', "%{$search}%");
+                if (ctype_digit($search) && strlen($search) < 19) {
+                    $query->orWhere('id', (int) $search);
+                }
+            }))
+            ->latest('id')->paginate(20, pageName: 'accountsPage');
+    }
+
+    #[Computed]
+    public function deletingAccount(): ?Participant
+    {
+        return $this->deletingAccountId === null ? null : Participant::query()
+            ->with('teams:id,captain_participant_id,current_name')
+            ->withCount(['registrations' => fn ($registrations) => $registrations->whereNull('cancelled_at')
+                ->whereHas('game', fn ($game) => $game->whereNull('cancelled_at')->upcoming())])
+            ->find($this->deletingAccountId);
+    }
+
+    public function confirmAccountDeletion(int $id): void
+    {
+        $this->deletingAccountId = Participant::query()->findOrFail($id)->id;
+        unset($this->deletingAccount);
+        $this->modal('delete-player-account')->show();
+    }
+
+    public function deleteAccount(): void
+    {
+        abort_if($this->deletingAccountId === null, 404);
+
+        $paths = DB::transaction(function (): array {
+            $account = Participant::query()->lockForUpdate()->find($this->deletingAccountId);
+            if ($account === null) {
+                return [];
+            }
+
+            $paths = $account->clientMessages()->whereNotNull('photos')->pluck('photos')
+                ->collapse()
+                ->filter(fn (array $photo) => ($photo['type'] ?? null) === 'local' && is_string($photo['path'] ?? null))
+                ->pluck('path')->unique()->all();
+
+            // Older deliveries used the registration author when no recipient was recorded.
+            RegistrationDelivery::query()->whereNull('recipient_id')
+                ->whereHas('registration', fn ($registration) => $registration->where('participant_id', $account->id))
+                ->delete();
+            $account->delete();
+
+            return $paths;
+        }, attempts: 3);
+
+        if ($paths !== []) {
+            Storage::disk('local')->delete($paths);
+        }
+
+        $this->deletingAccountId = null;
+        $this->resetPage('accountsPage');
+        unset($this->accounts, $this->linkedParticipants, $this->matchingParticipants, $this->deletingAccount);
+        $this->modal('delete-player-account')->close();
+        session()->flash('playerAccountStatus', 'Аккаунт удалён. Теперь можно заново войти через этот мессенджер.');
+    }
+
+    #[Computed]
     public function players()
     {
         return Player::query()
@@ -120,6 +198,7 @@ class PlayersCrud extends Component
     public function updatingSearch(): void
     {
         $this->resetPage();
+        $this->resetPage('accountsPage');
     }
 
     public function create(): void

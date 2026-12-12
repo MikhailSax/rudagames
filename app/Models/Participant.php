@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Services\ParticipantAuth\Provider;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 
@@ -28,6 +29,7 @@ class Participant extends Authenticatable
         'provider' => Provider::class,
         'notification_status_at' => 'datetime',
         'marketing_consent_at' => 'datetime',
+        'marketing_revoked_at' => 'datetime',
         'last_inbound_at' => 'datetime',
         'chat_allowed_at' => 'datetime',
         'chat_revoked_at' => 'datetime',
@@ -45,6 +47,16 @@ class Participant extends Authenticatable
         };
     }
 
+    public function marketingLabel(): string
+    {
+        if ($this->marketing_consent_at !== null) {
+            return 'Подписан на анонсы';
+        }
+
+        return $this->marketing_revoked_at === null ? 'Согласия на анонсы нет'
+            : 'Подписка отозвана '.$this->marketing_revoked_at->copy()->setTimezone(config('games.timezone'))->format('d.m.Y H:i');
+    }
+
     public function needsNotificationChoice(): bool
     {
         return $this->notification_status === self::UNCONFIRMED;
@@ -54,6 +66,12 @@ class Participant extends Authenticatable
     {
         return $this->messenger_id !== null && $this->chat_revoked_at === null
             && ($this->chat_allowed_at !== null || $this->last_inbound_at !== null);
+    }
+
+    /** @return BelongsTo<Player, $this> */
+    public function player(): BelongsTo
+    {
+        return $this->belongsTo(Player::class);
     }
 
     /** @return HasMany<GameRegistration, $this> */

@@ -84,6 +84,9 @@ class ClientOutbox
     private function deliver(ClientMessage $message, AfterGameMessages $afterGame): void
     {
         $participant = $message->participant;
+        if ($participant === null) {
+            return;
+        }
         if ($message->kind === 'welcome' && ! $this->messenger->configured($participant->provider)) {
             $this->finish($message, 'pending', 'channel_configuration', 900);
 

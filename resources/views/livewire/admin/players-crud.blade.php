@@ -6,13 +6,68 @@
         </flux:button>
     </div>
 
+    @if (session()->has('playerAccountStatus'))
+        <p role="status" class="text-sm text-green-600 dark:text-green-400">{{ session('playerAccountStatus') }}</p>
+    @endif
+
+    <flux:radio.group wire:model.live="view" variant="segmented" label="Показать">
+        <flux:radio value="players" label="Карточки игроков" />
+        <flux:radio value="accounts" label="Аккаунты кабинета" />
+    </flux:radio.group>
+
     <flux:input
         wire:model.live.debounce.400ms="search"
         icon="magnifying-glass"
-        placeholder="Поиск по имени или телефону..."
+        :placeholder="$view === 'accounts' ? 'Поиск по имени, телефону или № аккаунта' : 'Поиск по имени или телефону'"
         class="sm:w-1/2"
     />
 
+    @if ($view === 'accounts')
+        <flux:table>
+            <flux:table.columns>
+                <flux:table.column>Аккаунт</flux:table.column>
+                <flux:table.column>Телефон</flux:table.column>
+                <flux:table.column>Карточка игрока</flux:table.column>
+                <flux:table.column>Уведомления</flux:table.column>
+                <flux:table.column><span class="sr-only">Действия</span></flux:table.column>
+            </flux:table.columns>
+            <flux:table.rows>
+                @forelse ($this->accounts as $account)
+                    <flux:table.row wire:key="account-{{ $account->id }}">
+                        <flux:table.cell>
+                            <flux:link :href="route('admin.client-chat', ['contact' => $account->id])" wire:navigate>
+                                {{ $account->name ?: 'Без имени' }}
+                            </flux:link>
+                            <flux:text size="sm">{{ $account->provider->label() }} · №{{ $account->id }}</flux:text>
+                        </flux:table.cell>
+                        <flux:table.cell>{{ $account->phone ?: '—' }}</flux:table.cell>
+                        <flux:table.cell>
+                            @if ($account->player)
+                                <flux:link :href="route('admin.players', ['player' => $account->player->id])" wire:navigate>
+                                    {{ $account->player->name ?: 'Карточка №'.$account->player->id }}
+                                </flux:link>
+                            @else
+                                <flux:text size="sm">Не привязана</flux:text>
+                            @endif
+                        </flux:table.cell>
+                        <flux:table.cell>
+                            <flux:text size="sm">{{ $account->notificationLabel() }}</flux:text>
+                            <flux:text size="sm">{{ $account->marketingLabel() }}</flux:text>
+                        </flux:table.cell>
+                        <flux:table.cell>
+                            <flux:button size="sm" wire:click="confirmAccountDeletion({{ $account->id }})">Удалить аккаунт</flux:button>
+                        </flux:table.cell>
+                    </flux:table.row>
+                @empty
+                    <flux:table.row>
+                        <flux:table.cell colspan="5"><flux:text>Аккаунты не найдены.</flux:text></flux:table.cell>
+                    </flux:table.row>
+                @endforelse
+            </flux:table.rows>
+        </flux:table>
+
+        {{ $this->accounts->links() }}
+    @else
     <flux:table>
         <flux:table.columns>
             <flux:table.column>Имя</flux:table.column>
@@ -57,9 +112,9 @@
                                 size="sm"
                                 variant="ghost"
                                 wire:click="delete({{ $player->id }})"
-                                wire:confirm="Удалить игрока «{{ $player->name ?? $player->phone }}»?"
+                                wire:confirm="Удалить карточку игрока «{{ $player->name ?? $player->phone }}»?"
                             >
-                                Удалить
+                                Удалить карточку
                             </flux:button>
                         </div>
                     </flux:table.cell>
@@ -75,6 +130,7 @@
     </flux:table>
 
     {{ $this->players->links() }}
+    @endif
 
     <flux:modal name="player-form" class="max-w-lg">
         <div class="space-y-6">
@@ -129,7 +185,10 @@
                             <flux:link :href="route('admin.client-chat', ['contact' => $account->id])" wire:navigate>
                                 {{ $account->name ?: 'Без имени' }} · {{ $account->provider->label() }} · №{{ $account->id }} · {{ $account->phone ?: 'без телефона' }}
                             </flux:link>
-                            <flux:button size="sm" wire:click="unlinkParticipant({{ $account->id }})" wire:confirm="Удалить связь с этим аккаунтом?">Отвязать</flux:button>
+                            <div class="flex flex-wrap gap-2">
+                                <flux:button size="sm" wire:click="unlinkParticipant({{ $account->id }})" wire:confirm="Удалить связь с этим аккаунтом?">Отвязать</flux:button>
+                                <flux:button size="sm" wire:click="confirmAccountDeletion({{ $account->id }})">Удалить аккаунт</flux:button>
+                            </div>
                         </div>
                     @empty
                         <flux:text>Связанных аккаунтов пока нет.</flux:text>
@@ -158,6 +217,28 @@
                 </flux:modal.close>
                 <flux:button wire:click="save" variant="primary">Сохранить</flux:button>
             </div>
+        </div>
+    </flux:modal>
+
+    <flux:modal name="delete-player-account" class="max-w-lg">
+        <div class="space-y-4">
+            @if ($account = $this->deletingAccount)
+                <flux:heading size="lg">Удалить аккаунт {{ $account->provider->label() }}?</flux:heading>
+                <flux:text>{{ $account->name ?: 'Без имени' }} · аккаунт №{{ $account->id }}</flux:text>
+                <flux:text>Переписка и настройки уведомлений этого аккаунта будут удалены с сайта. При следующем входе через этот мессенджер создастся новый аккаунт.</flux:text>
+                @if ($account->teams->isNotEmpty())
+                    <flux:text>Без капитана останутся команды: {{ $account->teams->pluck('current_name')->join(', ') }}. Команды и их заявки на игры сохранятся.</flux:text>
+                @endif
+                @if ($account->registrations_count > 0)
+                    <flux:text>Активных заявок с этого аккаунта: {{ $account->registrations_count }}. Заявки и контакты, указанные при записи, сохранятся.</flux:text>
+                @endif
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close>
+                        <flux:button>Отмена</flux:button>
+                    </flux:modal.close>
+                    <flux:button variant="danger" wire:click="deleteAccount">Удалить аккаунт</flux:button>
+                </div>
+            @endif
         </div>
     </flux:modal>
 </div>

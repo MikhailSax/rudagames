@@ -47,13 +47,17 @@
                             @include('livewire.admin.partials.registration-current-captain', ['team' => $registration->team])
                         </flux:table.cell>
                         <flux:table.cell>
-                            <flux:link :href="route('admin.client-chat', ['contact' => $registration->participant_id])" wire:navigate>{{ $registration->participant->provider->label() }} · заявитель</flux:link>
+                            @if ($registration->participant)
+                                <flux:link :href="route('admin.client-chat', ['contact' => $registration->participant_id])" wire:navigate>{{ $registration->participant->provider->label() }} · заявитель</flux:link>
+                            @else
+                                <flux:text size="sm">Аккаунт заявителя удалён</flux:text>
+                            @endif
                             <flux:text size="sm" variant="subtle">
                                 @if ($registration->cancelled_at)
                                     Заявка отменена
                                 @elseif ($game->cancelled_at)
                                     Игра отменена
-                                @else
+                                @elseif ($registration->participant)
                                     {{ $registration->participant->notificationLabel() }}
                                 @endif
                             </flux:text>
@@ -61,7 +65,7 @@
                                 <flux:text size="sm" variant="subtle">
                                     {{ $delivery->type === RegistrationDelivery::CONFIRMATION ? 'Подтверждение' : 'Напоминание · '.str($delivery->event_key)->afterLast(':') }}
                                     · {{ $delivery->statusLabel() }}
-                                    · {{ ($delivery->recipient ?? $registration->participant)->name ?: 'Участник №'.($delivery->recipient_id ?? $registration->participant_id) }}
+                                    · {{ ($delivery->recipient ?? $registration->participant)?->name ?: 'Участник №'.($delivery->recipient_id ?? $registration->participant_id) }}
                                     @if ($delivery->last_error && in_array($delivery->status, ['unknown', 'failed', 'pending'], true))
                                         <span class="block">{{ $delivery->last_error }}</span>
                                     @endif

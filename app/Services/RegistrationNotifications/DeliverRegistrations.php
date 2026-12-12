@@ -78,7 +78,7 @@ class DeliverRegistrations
     {
         $team = $registration->team;
         if ($team === null) {
-            return collect([$registration->participant]);
+            return collect([$registration->participant])->filter();
         }
 
         return $team->archived_at === null
@@ -166,7 +166,8 @@ class DeliverRegistrations
 
             return;
         }
-        if (($registration->team !== null && ! $registration->team->hasParticipant($participant))
+        if ($participant === null
+            || ($registration->team !== null && ! $registration->team->hasParticipant($participant))
             || ($registration->team === null && $registration->participant_id !== $participant->id)) {
             $this->finish($delivery, 'skipped', 'audience_changed');
 
