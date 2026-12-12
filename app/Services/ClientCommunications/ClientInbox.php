@@ -19,15 +19,22 @@ class ClientInbox
             $identifiers = ['provider' => $provider->value, 'provider_subject' => $identity['provider_subject']];
             $participant = Participant::query()->where($identifiers)->lockForUpdate()->first();
             $sender = $identity['messenger_id'];
-            if ($participant === null && $provider === Provider::Telegram && $sender !== null) {
-                $participant = Participant::query()->where('provider', $provider->value)
-                    ->where('provider_subject', 'chat:'.$sender)->lockForUpdate()->first();
+            $telegramAccounts = $provider === Provider::Telegram && $sender !== null
+                ? Participant::query()->where('provider', $provider->value)->where('messenger_id', $sender)
+                : null;
+            if ($participant === null && $telegramAccounts !== null) {
+                // Telegram may issue a different subject when the site uses a different bot.
+                $participant = (clone $telegramAccounts)->orderBy('id')->lockForUpdate()->first();
             }
 
             $contact = array_filter(['name' => $identity['name'], 'messenger_id' => $sender], fn ($value) => $value !== null);
             $participant ??= Participant::query()->firstOrCreate($identifiers, $contact);
             $firstLogin = $participant->wasRecentlyCreated || str_starts_with($participant->provider_subject, 'chat:');
             $participant->fill($identifiers + $contact)->save();
+            $telegramAccounts?->whereKeyNot($participant->id)->update([
+                'messenger_id' => null, 'chat_allowed_at' => null, 'chat_revoked_at' => null, 'last_inbound_at' => null,
+                'notification_link_hash' => null, 'notification_link_expires_at' => null,
+            ]);
 
             if ($firstLogin) {
                 $participant->clientMessages()->firstOrCreate(['event_key' => "welcome:{$participant->id}"], [
@@ -76,9 +83,9 @@ class ClientInbox
         }, attempts: 3);
     }
 
-    public function setPermission(Provider $provider, string $sender, bool $allowed, ?int $timestamp = null): void
+    public function setPermission(Provider $provider, string $sender, bool $allowed, ?int $timestamp = null, bool $websiteGrant = false): void
     {
-        DB::transaction(function () use ($provider, $sender, $allowed, $timestamp): void {
+        DB::transaction(function () use ($provider, $sender, $allowed, $timestamp, $websiteGrant): void {
             $participant = $this->bySender($provider, $sender);
             if ($participant === null) {
                 return;
@@ -90,20 +97,27 @@ class ClientInbox
                 return;
             }
 
+            if (! $allowed && ! $participant->hasAvailableMessengerChat() && $participant->chat_revoked_at === null
+                && $provider === Provider::VK) {
+                return;
+            }
+
             $participant->forceFill([
                 'messenger_id' => $sender,
                 'chat_allowed_at' => $allowed ? $time : null,
                 'chat_revoked_at' => $allowed ? null : $time,
             ]);
-            $this->saveMessengerState($participant, $allowed);
+            if ($allowed && $websiteGrant && $participant->needsNotificationChoice() && $participant->notification_link_hash === null) {
+                $this->notifications->setConsent($participant, true);
+            } else {
+                $this->saveMessengerState($participant);
+            }
         }, attempts: 3);
     }
 
-    private function saveMessengerState(Participant $participant, bool $nativePermission = false): void
+    private function saveMessengerState(Participant $participant): void
     {
-        if (($participant->notification_status === Participant::AWAITING_CHANNEL
-                || ($nativePermission && $participant->needsNotificationChoice()))
-            && $participant->hasAvailableMessengerChat()) {
+        if ($participant->notification_status === Participant::AWAITING_CHANNEL && $participant->hasAvailableMessengerChat()) {
             $this->notifications->setConsent($participant, true);
 
             return;

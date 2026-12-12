@@ -168,12 +168,12 @@ test('a bulk campaign keeps the selected teams across pages and sends separately
         'services.participant_notifications.telegram.bot_token' => '123456:example',
     ]);
     $participant = Participant::create(['provider' => 'telegram', 'provider_subject' => 'bulk', 'messenger_id' => '111222']);
-    $participant->forceFill(['notification_status' => Participant::ENABLED, 'marketing_consent_at' => now()])->save();
+    $participant->forceFill(['notification_status' => Participant::ENABLED, 'marketing_consent_at' => now(), 'chat_allowed_at' => now()])->save();
     $participant->teams()->create(['current_name' => 'Альфа']);
     $participant->teams()->create(['current_name' => 'Ястреб']);
     $excluded = $participant->teams()->create(['current_name' => 'Эхо']);
     $serviceOnly = Participant::create(['provider' => 'telegram', 'provider_subject' => 'no-marketing', 'messenger_id' => '999']);
-    $serviceOnly->forceFill(['notification_status' => Participant::ENABLED])->save();
+    confirmRegistrationChat($serviceOnly);
     $serviceOnly->teams()->create(['current_name' => 'Бета']);
     foreach (range(1, 24) as $index) {
         Team::create(['current_name' => 'Запасная команда '.$index]);
@@ -205,7 +205,7 @@ test('outreach copies unique phones from selected teams across pages independent
         'provider' => 'vk', 'provider_subject' => 'copy-vk', 'messenger_id' => '222', 'phone' => '79001110002',
     ]);
     foreach ([$telegram, $vk] as $captain) {
-        $captain->forceFill(['notification_status' => Participant::ENABLED, 'marketing_consent_at' => now()])->save();
+        $captain->forceFill(['notification_status' => Participant::ENABLED, 'marketing_consent_at' => now(), 'chat_allowed_at' => now()])->save();
     }
 
     $segment = ['lifecycle_stage' => 'ядро сообщества'];

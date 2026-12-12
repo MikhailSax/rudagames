@@ -16,7 +16,7 @@ test('outreach combines selected games with team filters and queues one message 
     ]);
 
     $captain = Participant::create(['provider' => 'telegram', 'provider_subject' => 'outreach-games', 'messenger_id' => '123']);
-    $captain->forceFill(['notification_status' => Participant::ENABLED, 'marketing_consent_at' => now()])->save();
+    $captain->forceFill(['notification_status' => Participant::ENABLED, 'marketing_consent_at' => now(), 'chat_allowed_at' => now()])->save();
     $product = Product::create(['name' => 'Квиз']);
     $category = $product->categories()->create(['name' => 'Тематическая']);
     $gameDetails = ['product_id' => $product->id, 'category_id' => $category->id];

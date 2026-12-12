@@ -33,13 +33,16 @@ class PlayerAccountController
             'phone.required' => 'Введите номер телефона.',
             'phone.max' => 'Проверьте длину номера телефона.',
         ]);
-        if (isset($data['phone'])) {
-            $participant->phone = RussianPhone::digits($data['phone']);
-        }
-        if (array_key_exists('marketing', $data)) {
-            $participant->marketing_consent_at = $data['marketing'] ? ($participant->marketing_consent_at ?? now()) : null;
-        }
-        $participant->save();
+        DB::transaction(function () use ($participant, $data): void {
+            $locked = Participant::query()->lockForUpdate()->findOrFail($participant->id);
+            if (isset($data['phone'])) {
+                $locked->phone = RussianPhone::digits($data['phone']);
+            }
+            if (array_key_exists('marketing', $data)) {
+                $locked->setMarketingChoice((bool) $data['marketing']);
+            }
+            $locked->save();
+        }, attempts: 3);
 
         $game = isset($data['phone'], $data['game_id']) ? Game::find($data['game_id']) : null;
         $target = $game?->isOpenForRegistration()

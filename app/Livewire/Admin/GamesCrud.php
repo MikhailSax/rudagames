@@ -180,7 +180,12 @@ class GamesCrud extends Component
         ];
 
         if ($game->exists) {
+            $previousNotice = $game->notice_draft['id'] ?? null;
             $game->updateSchedule($data, $this->originalPlayedAt);
+            $game->refresh();
+            if (($game->notice_draft['id'] ?? null) !== $previousNotice && $game->activeWebsiteRegistrations()->exists()) {
+                $this->redirectRoute('admin.games.show', $game, navigate: true);
+            }
         } else {
             $game->fill($data)->save();
         }
@@ -191,7 +196,10 @@ class GamesCrud extends Component
 
     public function delete(int $id): void
     {
-        Game::findOrFail($id)->removeFromSchedule();
+        $game = Game::findOrFail($id);
+        if (! $game->removeFromSchedule() && $game->fresh()?->cancelled_at !== null) {
+            $this->redirectRoute('admin.games.show', $game, navigate: true);
+        }
     }
 
     // --- Модуль 2: ручной ввод финансов после игры ---

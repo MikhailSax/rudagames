@@ -170,6 +170,7 @@ it('keeps the registration contact when the current captain and their phone chan
     $game = registrationGame();
     $captain = Participant::create(['provider' => 'telegram', 'provider_subject' => 'contact-captain', 'name' => 'Капитан', 'phone' => '79019990001']);
     $author = Participant::create(['provider' => 'vk', 'provider_subject' => 'contact-author', 'name' => 'Автор заявки']);
+    confirmRegistrationChat($author);
     $team = $captain->teams()->create(['current_name' => 'Команда для записи']);
     $team->members()->attach($author);
     $this->actingAs($author, 'participant')->post(route('games.registrations.store', $game), captainForm($author, ['team_id' => $team->id]))->assertRedirect();
@@ -186,14 +187,14 @@ it('keeps the registration contact when the current captain and their phone chan
     expect($registration->fresh()->captain_phone)->toBe($registration->captain_phone);
 });
 
-it('permits a member to register once, lets the captain manage the entry and notifies the team', function () {
+it('permits a member to register once, lets the captain manage the entry and notifies only the applicant and captain', function () {
     $this->travelTo(Carbon::parse('2026-12-09 03:50:00', 'UTC'));
     $game = registrationGame();
     $people = collect(['101', '102', '103', '104'])->map(fn ($id) => Participant::create([
         'provider' => 'telegram', 'provider_subject' => $id, 'messenger_id' => $id, 'name' => 'Игрок '.$id,
     ]));
     [$captain, $author, $member, $removed] = $people->all();
-    $people->each(fn (Participant $person) => $person->forceFill(['notification_status' => Participant::ENABLED])->save());
+    $people->each(fn (Participant $person) => confirmRegistrationChat($person));
     $team = $captain->teams()->create(['current_name' => 'Орбита']);
     $team->members()->attach([$author->id, $member->id, $removed->id]);
     $otherTeam = $author->teams()->create(['current_name' => 'Галактика']);
@@ -217,12 +218,12 @@ it('permits a member to register once, lets the captain manage the entry and not
     Http::preventStrayRequests();
     Http::fake(['api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]])]);
     $this->artisan('registrations:deliver')->assertSuccessful();
-    Http::assertSentCount(3);
-    $this->travelTo(Carbon::parse('2026-12-09 04:01:00', 'UTC'));
+    Http::assertSentCount(2);
+    $this->travelTo(Carbon::parse('2026-12-09 11:01:00', 'UTC'));
     $this->artisan('registrations:deliver')->assertSuccessful();
     $this->artisan('registrations:deliver')->assertSuccessful();
-    Http::assertSentCount(6);
-    foreach ([$captain, $author, $member] as $recipient) {
+    Http::assertSentCount(4);
+    foreach ([$captain, $author] as $recipient) {
         expect(RegistrationDelivery::query()->where('recipient_id', $recipient->id)->where('status', 'sent')->count())->toBe(2);
     }
 

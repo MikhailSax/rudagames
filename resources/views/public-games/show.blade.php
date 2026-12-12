@@ -27,7 +27,7 @@
                 @php($canManage = $registration->canManage($participant))
                 <section class="mb-5">
                     <h2 class="text-xl font-bold {{ $game->cancelled_at || $registration->cancelled_at ? 'text-slate-900' : 'text-emerald-800' }}">
-                        {{ $game->cancelled_at ? 'Игра отменена' : ($registration->cancelled_at ? 'Заявка отменена' : ($canManage ? 'Вы записаны' : 'Команда записана')) }}
+                        {{ $game->cancelled_at ? 'Игра отменена' : ($registration->cancelled_at ? 'Заявка отменена' : 'Команда записана') }}
                     </h2>
                     <dl class="mt-3 space-y-2 text-sm leading-6 text-slate-700 sm:text-base">
                         <div class="flex flex-wrap gap-x-2">
@@ -90,20 +90,20 @@
                 @if ($canRegister && ($teams->isNotEmpty() || $registrations->whereNull('cancelled_at')->isEmpty()))
                     <h2 class="mb-4 text-xl font-bold">Записать команду</h2>
                     @if ($teams->isNotEmpty())
-                    <form method="POST" action="{{ route('games.registrations.store', $game->id) }}" class="space-y-4">
+                    <form method="POST" action="{{ route('games.registrations.store', $game->id) }}" class="space-y-4" id="team-registration-form">
                         @csrf
                         <div>
                             <label for="team-id" class="mb-1.5 block text-sm font-semibold">Команда</label>
                             <select id="team-id" name="team_id" required class="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3">
                                 <option value="">Выберите команду</option>
                                 @foreach ($teams as $team)
-                                    <option value="{{ $team->id }}" @selected(old('team_id', request()->integer('team', $teams->count() === 1 ? $team->id : 0)) == $team->id)>{{ $team->current_name }}</option>
+                                    <option value="{{ $team->id }}" @selected(old('team_id', request()->integer('team', $draft['team_id'] ?? ($teams->count() === 1 ? $team->id : 0))) == $team->id)>{{ $team->current_name }}</option>
                                 @endforeach
                             </select>
                             @error('team_id') <p role="alert" class="mt-1 text-sm text-red-700">{{ $message }}</p> @enderror
                         </div>
-                        <x-public-games.registration-field name="players_count" label="Число игроков" type="number" inputmode="numeric" min="1" :max="GameRegistration::MAX_PLAYERS" step="1" :use-old="! old('registration_id')" />
-                        <x-public-games.registration-field name="captain_name" label="Ваше имя" :value="$participant->name" autocomplete="name" maxlength="255" />
+                        <x-public-games.registration-field name="players_count" label="Число игроков" type="number" inputmode="numeric" min="1" :max="GameRegistration::MAX_PLAYERS" step="1" :value="$draft['players_count'] ?? ''" :use-old="! old('registration_id')" />
+                        <x-public-games.registration-field name="captain_name" label="Ваше имя" :value="$draft['captain_name'] ?? $participant->name" autocomplete="name" maxlength="255" />
                         @if ($phone = RussianPhone::formatted($participant->phone))
                             <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2">
                                 <div>
@@ -115,17 +115,21 @@
                             </div>
                         @else
                             <div>
-                                <x-public-games.registration-field name="captain_phone" label="Ваш телефон для связи" type="tel" autocomplete="tel" placeholder="+7 900 123-45-67" maxlength="40" />
+                                <x-public-games.registration-field name="captain_phone" label="Ваш телефон для связи" type="tel" :value="RussianPhone::formatted($draft['captain_phone'] ?? null)" autocomplete="tel" placeholder="+7 900 123-45-67" maxlength="40" />
                                 <p class="mt-1 text-sm text-slate-600">Номер сохранится в личном кабинете после записи.</p>
                             </div>
                         @endif
 
-                        <x-public-games.registration-comment :use-old="! old('registration_id')" />
+                        <x-public-games.registration-comment :value="$draft['comment'] ?? null" :use-old="! old('registration_id')" />
                         <p class="text-sm leading-6 text-slate-600">Организатор увидит название команды, число игроков, ваши имя и телефон, а также комментарий. Запись появится в кабинете участников команды.</p>
                         @if ($policy = config('games.privacy_url'))
                             <a href="{{ $policy }}" class="text-sm font-semibold text-violet-800 underline">Политика обработки данных</a>
                         @endif
                         <button type="submit" class="min-h-11 rounded-lg bg-violet-700 px-5 text-sm font-semibold text-white hover:bg-violet-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-700">Записать команду</button>
+                        @php($connection = session('registration_connection'))
+                        @if (($connection['game'] ?? null) === $game->id && ($connection['participant'] ?? null) === $participant->id)
+                            @include('public-games.registration-connection')
+                        @endif
                     </form>
                     @endif
                 @elseif ($errors->has('team_id'))

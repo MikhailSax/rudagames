@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 
+/** @property string $provider_subject */
 class Participant extends Authenticatable
 {
     public const UNCONFIRMED = 'unconfirmed';
@@ -29,6 +30,7 @@ class Participant extends Authenticatable
         'provider' => Provider::class,
         'notification_status_at' => 'datetime',
         'marketing_consent_at' => 'datetime',
+        'marketing_declined_at' => 'datetime',
         'marketing_revoked_at' => 'datetime',
         'last_inbound_at' => 'datetime',
         'chat_allowed_at' => 'datetime',
@@ -38,13 +40,36 @@ class Participant extends Authenticatable
 
     public function notificationLabel(): string
     {
+        if ($this->chat_revoked_at !== null) {
+            return 'Мессенджер запретил сообщения';
+        }
+
         return match ($this->notification_status) {
-            self::ENABLED => 'Уведомления включены',
+            self::ENABLED => $this->hasAvailableMessengerChat() ? 'Уведомления включены · чат доступен' : 'Ожидается подключение чата',
             self::AWAITING_CHANNEL => 'Завершите подключение мессенджера',
             self::DISABLED => 'Уведомления выключены',
-            self::REVOKED => 'Мессенджер запретил сообщения',
-            default => 'Уведомления не подключены',
+            self::REVOKED => $this->hasAvailableMessengerChat() ? 'Чат доступен · уведомления не включены' : 'Мессенджер запретил сообщения',
+            default => $this->hasAvailableMessengerChat() ? 'Чат доступен · уведомления не включены' : 'Ожидается подключение чата',
         };
+    }
+
+    public function marketingDefault(): bool
+    {
+        return $this->marketing_consent_at !== null
+            || ($this->marketing_declined_at === null && $this->marketing_revoked_at === null);
+    }
+
+    public function setMarketingChoice(bool $enabled): void
+    {
+        if ($enabled) {
+            $this->marketing_consent_at ??= now('UTC');
+        } else {
+            $this->marketing_declined_at ??= now('UTC');
+            if ($this->marketing_consent_at !== null) {
+                $this->marketing_revoked_at = now('UTC');
+                $this->marketing_consent_at = null;
+            }
+        }
     }
 
     public function marketingLabel(): string
@@ -55,6 +80,11 @@ class Participant extends Authenticatable
 
         return $this->marketing_revoked_at === null ? 'Согласия на анонсы нет'
             : 'Подписка отозвана '.$this->marketing_revoked_at->copy()->setTimezone(config('games.timezone'))->format('d.m.Y H:i');
+    }
+
+    public function canReceiveGameMessages(): bool
+    {
+        return $this->notification_status === self::ENABLED && $this->hasAvailableMessengerChat();
     }
 
     public function needsNotificationChoice(): bool

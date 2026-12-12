@@ -7,10 +7,13 @@ use App\Models\GameRegistration;
 use App\Models\Participant;
 use App\Models\Team;
 use App\Rules\RussianPhoneNumber;
+use App\Services\ClientCommunications\ClientInbox;
 use App\Services\ParticipantAuth\Provider;
 use App\Services\RegistrationNotifications\DeliverRegistrations;
+use App\Services\RegistrationNotifications\Messenger;
 use App\Services\RegistrationNotifications\NotificationChannel;
 use App\Support\RussianPhone;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,14 +21,17 @@ use Illuminate\Validation\ValidationException;
 
 class GameRegistrationController
 {
+    public const DRAFT_SESSION = 'play.registration_draft';
+
     private const COMMENT_MESSAGES = [
         'comment.present' => 'Передайте текст комментария или оставьте поле пустым.',
         'comment.string' => 'Введите комментарий текстом.',
         'comment.max' => 'Комментарий должен быть не длиннее '.GameRegistration::MAX_COMMENT_LENGTH.' символов.',
     ];
 
-    public function store(Request $request, Game $game, NotificationChannel $channel, DeliverRegistrations $deliveries): RedirectResponse
-    {
+    public function store(
+        Request $request, Game $game, NotificationChannel $channel, DeliverRegistrations $deliveries, Messenger $messenger, ClientInbox $inbox,
+    ): RedirectResponse {
         $target = redirect()->route('games.show', $game);
         $participant = $request->user('participant');
 
@@ -47,7 +53,7 @@ class GameRegistrationController
                 ? ['bail', 'required', 'string', 'max:40', new RussianPhoneNumber]
                 : 'exclude',
             'comment' => 'nullable|string|max:'.GameRegistration::MAX_COMMENT_LENGTH,
-            'notify' => 'sometimes|boolean',
+            'marketing' => 'sometimes|required|boolean',
         ], [
             'team_id.required' => 'Выберите свою команду.',
             'players_count.required' => 'Укажите число игроков, включая капитана.',
@@ -60,19 +66,28 @@ class GameRegistrationController
             'captain_phone.max' => 'Проверьте длину номера телефона.',
         ] + self::COMMENT_MESSAGES);
 
+        if ($participant->provider === Provider::VK) {
+            $sender = $participant->messenger_id ?? $participant->provider_subject;
+            $checkedAt = now()->getTimestamp();
+            $permission = $messenger->vkPermission($sender);
+            if ($permission !== null) {
+                $inbox->setPermission(Provider::VK, $sender, $permission, $checkedAt);
+            }
+        }
+
         $enteredPhone = RussianPhone::digits($data['captain_phone'] ?? null);
-        $notify = $data['notify'] ?? null;
-        unset($data['captain_phone'], $data['notify']);
-        DB::transaction(function () use ($game, $participant, $data, $enteredPhone, $notify, $channel, $deliveries): void {
+        $marketing = $data['marketing'] ?? null;
+        unset($data['captain_phone'], $data['marketing']);
+        $connection = DB::transaction(function () use ($game, $participant, $data, $enteredPhone, $marketing, $channel, $deliveries): ?array {
             $lockedGame = Game::query()->lockForUpdate()->find($game->id);
             if ($lockedGame === null || ! $lockedGame->isOpenForRegistration()) {
-                return;
+                return null;
             }
 
             $lockedParticipant = Participant::query()->lockForUpdate()->findOrFail($participant->id);
             $registration = $lockedGame->websiteRegistrations()->lockForUpdate()->firstOrNew(['participant_id' => $participant->id]);
             if ($registration->exists && $registration->cancelled_at === null) {
-                return;
+                return null;
             }
 
             $team = Team::query()->active()->lockForUpdate()->find($data['team_id']);
@@ -89,6 +104,24 @@ class GameRegistrationController
                 throw ValidationException::withMessages(['captain_phone' => 'Укажите телефон капитана.']);
             }
 
+            if (! $lockedParticipant->canReceiveGameMessages()
+                && ($marketing === null || ! $lockedParticipant->hasAvailableMessengerChat())) {
+                return [
+                    'ready' => $lockedParticipant->hasAvailableMessengerChat(),
+                    'link' => $lockedParticipant->hasAvailableMessengerChat() ? null : $channel->connect($lockedParticipant, registration: true),
+                    'marketing' => $marketing ?? $lockedParticipant->marketingDefault(),
+                ];
+            }
+
+            if ($marketing !== null) {
+                $lockedParticipant->setMarketingChoice((bool) $marketing);
+                if (! $lockedParticipant->canReceiveGameMessages()) {
+                    $channel->setConsent($lockedParticipant, true);
+                } else {
+                    $lockedParticipant->save();
+                }
+            }
+
             $registration->fill($data + ['team_name' => $team->current_name, 'captain_phone' => $phone, 'comment' => null])->forceFill([
                 'cancelled_at' => null,
                 'registered_at' => now('UTC'),
@@ -98,14 +131,33 @@ class GameRegistrationController
                 $lockedParticipant->update(['phone' => $phone]);
             }
 
-            if ($notify !== null && $lockedParticipant->needsNotificationChoice()
-                && (! $notify || $lockedParticipant->provider === Provider::Telegram || $lockedParticipant->messenger_id !== null)) {
-                $channel->setConsent($lockedParticipant, (bool) $notify);
-            }
             $deliveries->queueConfirmations($registration);
+            $registration->setRelation('game', $lockedGame);
+            $deliveries->queueReminders($registration);
+
+            return null;
         }, attempts: 3);
 
-        return $target;
+        if ($connection === null) {
+            $request->session()->forget(self::DRAFT_SESSION);
+
+            return $target;
+        }
+
+        $draft = ['game' => $game->id, 'participant' => $participant->id, 'expires_at' => now()->addMinutes(15)->timestamp,
+            'fields' => $data + ['captain_phone' => $enteredPhone]];
+        $request->session()->put(self::DRAFT_SESSION, $draft);
+
+        return $target->with('registration_connection', $connection + $draft);
+    }
+
+    public function connectionStatus(Request $request, Game $game): JsonResponse
+    {
+        $participant = $request->user('participant');
+        abort_unless($participant instanceof Participant, 403);
+
+        return response()->json(['connected' => $participant->hasAvailableMessengerChat(), 'open' => $game->isOpenForRegistration()])
+            ->header('Cache-Control', 'no-store');
     }
 
     public function update(Request $request, Game $game): RedirectResponse

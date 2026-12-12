@@ -26,11 +26,13 @@ class RegistrationDelivery extends Model
         return $this->belongsTo(GameRegistration::class);
     }
 
+    /** @return BelongsTo<MessageScenario, $this> */
     public function scenario(): BelongsTo
     {
         return $this->belongsTo(MessageScenario::class);
     }
 
+    /** @return BelongsTo<Participant, $this> */
     public function recipient(): BelongsTo
     {
         return $this->belongsTo(Participant::class, 'recipient_id');

@@ -11,6 +11,8 @@ class MessageScenario extends Model
 
     public const REMINDER = 'reminder';
 
+    public const REMINDER_TODAY = 'reminder_today';
+
     public const AFTER_GAME = 'after_game';
 
     public const FEEDBACK_DEFAULT = 'game_feedback';
@@ -31,9 +33,20 @@ class MessageScenario extends Model
 
     protected $casts = ['enabled' => 'boolean'];
 
+    public function isStandardReminder(): bool
+    {
+        return in_array($this->default_key, [self::REMINDER, self::REMINDER_TODAY], true);
+    }
+
     public function scheduledAt(Game $game, ?GameRegistration $registration = null): ?CarbonInterface
     {
         $start = $game->localStart();
+
+        if ($this->isStandardReminder()) {
+            return $this->default_key === self::REMINDER
+                ? $start->subDay()->setTime(19, 0)->utc()
+                : $start->setTime(12, 0)->utc();
+        }
 
         return match ($this->timing) {
             'minutes' => $start->addMinutes($this->offset)->utc(),

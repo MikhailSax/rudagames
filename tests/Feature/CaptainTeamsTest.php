@@ -47,6 +47,7 @@ it('queues an owned team once, lets staff decide, and preserves registrations an
     $this->travelTo(Carbon::parse('2026-12-10 08:00:00', 'UTC'));
     $game = registrationGame();
     $captain = Participant::create(['provider' => 'vk', 'provider_subject' => 'deletion-owner', 'name' => 'Анна']);
+    confirmRegistrationChat($captain);
     $other = Participant::create(['provider' => 'vk', 'provider_subject' => 'another-captain']);
     $team = $captain->teams()->create(['current_name' => 'Малиновка']);
     $teamsPage = route('play.account', ['section' => 'teams']);

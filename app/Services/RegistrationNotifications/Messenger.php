@@ -163,10 +163,10 @@ class Messenger
         return $this->vkFailure($response->json('error.error_code', $response->status()));
     }
 
-    public function vkHasPermission(string $recipient): bool
+    public function vkPermission(string $recipient): ?bool
     {
         if (! $this->configured(Provider::VK) || ! preg_match('/^[1-9][0-9]{0,31}$/D', $recipient)) {
-            return false;
+            return null;
         }
 
         try {
@@ -175,10 +175,12 @@ class Messenger
                 'v' => '5.199',
             ]);
 
-            return $response->ok() && $response->json('error') === null
-                && in_array($response->json('response.is_allowed'), [1, true], true);
+            $allowed = $response->json('response.is_allowed');
+
+            return $response->ok() && $response->json('error') === null && in_array($allowed, [0, 1, false, true], true)
+                ? (bool) $allowed : null;
         } catch (ConnectionException) {
-            return false;
+            return null;
         }
     }
 

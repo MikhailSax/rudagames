@@ -86,6 +86,11 @@ class MessageScenarios extends Component
     public function save(): void
     {
         $scenario = $this->scenarioId === null ? new MessageScenario : MessageScenario::findOrFail($this->scenarioId);
+        if ($scenario->isStandardReminder()) {
+            $this->timing = $scenario->timing;
+            $this->offset = (string) abs($scenario->offset);
+            $this->localTime = $scenario->local_time;
+        }
         $timings = match ($this->event) {
             MessageScenario::REMINDER => ['minutes', 'calendar'],
             MessageScenario::AFTER_GAME => ['immediate', 'minutes', 'calendar'],

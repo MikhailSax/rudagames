@@ -7,6 +7,7 @@
     @if ($editing)
         <flux:card>
             <form wire:submit="save" class="space-y-4">
+                @php($standardReminder = $this->scenarios->firstWhere('id', $scenarioId)?->isStandardReminder())
                 <flux:input wire:model="name" label="Название сценария" maxlength="255" />
                 <div class="grid gap-3 sm:grid-cols-2">
                     <flux:select wire:model.live="event" label="Событие">
@@ -16,6 +17,9 @@
                             @endif
                         @endforeach
                     </flux:select>
+                    @if ($standardReminder)
+                        <flux:text>{{ $this->scenarios->firstWhere('id', $scenarioId)->default_key === 'reminder' ? 'Накануне в 19:00' : 'В день игры в 12:00' }} · Улан-Удэ</flux:text>
+                    @else
                     <flux:select wire:model.live="timing" label="Время отправки">
                         @if ($event !== 'reminder')
                             <flux:select.option value="immediate">{{ $event === 'after_game' ? 'После подтверждения отчёта' : 'Сразу после записи' }}</flux:select.option>
@@ -25,11 +29,12 @@
                             <flux:select.option value="calendar">В заданный час календарного дня</flux:select.option>
                         @endif
                     </flux:select>
+                    @endif
                 </div>
-                <flux:text>{{ $event === 'after_game' ? 'Аудитория · участники команд из итогового отчёта с подключёнными сообщениями' : 'Аудитория · капитан и участники записанной команды' }}</flux:text>
-                @if ($timing === 'minutes')
+                <flux:text>{{ $event === 'after_game' ? 'Аудитория · участники команд из итогового отчёта с подключёнными сообщениями' : 'Аудитория · заявитель и капитан записанной команды' }}</flux:text>
+                @if (! $standardReminder && $timing === 'minutes')
                     <flux:input wire:model="offset" type="number" min="1" max="43200" label="Число минут" />
-                @elseif ($timing === 'calendar')
+                @elseif (! $standardReminder && $timing === 'calendar')
                     <div class="grid gap-3 sm:grid-cols-2">
                         <flux:input wire:model="offset" type="number" min="0" max="30" :label="$event === 'reminder' ? 'Дней до игры (0 — день игры)' : 'Дней после игры (0 — день игры)'" />
                         <flux:input wire:model="localTime" type="time" label="Местное время игры" />

@@ -6,6 +6,7 @@ use App\Models\Team;
 use App\Services\ClientCommunications\ClientInbox;
 use App\Services\ParticipantAuth\Provider;
 use App\Services\RegistrationNotifications\NotificationChannel;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Http;
@@ -42,10 +43,16 @@ class TelegramWebhookController
         $connectedHere = is_string($website) && $website === parse_url((string) config('app.url'), PHP_URL_HOST);
         if ($private && ($connectedHere || is_array($message['write_access_allowed'] ?? null) || in_array($text, ['/start', '/start organizer'], true))) {
             $date = $message['date'] ?? null;
-            $inbox->setPermission(Provider::Telegram, (string) $chatId, true, is_int($date) ? $date : null);
-        } elseif (preg_match('/^\/start (play_[A-Za-z0-9]{32})$/D', $text, $match)) {
+            $inbox->setPermission(Provider::Telegram, (string) $chatId, true, is_int($date) ? $date : null, websiteGrant: $connectedHere);
+            if ($text === '/start') {
+                $this->reply((string) $chatId, 'Бот запущен. Если вы записываетесь на игру, вернитесь к форме на сайте.');
+            }
+        } elseif (preg_match('/^\/start (play_(?:r_)?[A-Za-z0-9]{32})$/D', $text, $match)) {
             if ($private) {
-                $notifications->confirmLink(Provider::Telegram, $match[1], (string) $chatId);
+                $linked = $notifications->confirmLink(Provider::Telegram, $match[1], (string) $chatId);
+                $this->reply((string) $chatId, $linked
+                    ? 'Чат подключён. Вернитесь на сайт, чтобы продолжить.'
+                    : 'Вернитесь на сайт. Если он всё ещё ждёт подключения, откройте новую ссылку из того же аккаунта Telegram, с которым вы вошли на сайт.');
             }
         } elseif ($private && is_int($message['message_id'] ?? null) && ! str_starts_with($text, '/start ')) {
             $photos = is_array($message['photo'] ?? null) ? $message['photo'] : [];
@@ -95,10 +102,16 @@ class TelegramWebhookController
             return;
         }
 
-        $response = Http::post("https://api.telegram.org/bot{$botToken}/sendMessage", [
-            'chat_id' => $chatId,
-            'text' => $text,
-        ]);
+        try {
+            $response = Http::connectTimeout(2)->timeout(4)->post("https://api.telegram.org/bot{$botToken}/sendMessage", [
+                'chat_id' => $chatId,
+                'text' => $text,
+            ]);
+        } catch (ConnectionException) {
+            Log::warning('[Telegram webhook] Истекло время соединения при ответе пользователю');
+
+            return;
+        }
 
         if (! $response->successful()) {
             Log::warning('[Telegram webhook] Не удалось ответить пользователю', [

@@ -1,5 +1,7 @@
 @use('App\Models\GameRegistration')
+@use('App\Models\ClientMessage')
 @use('App\Models\RegistrationDelivery')
+@use('App\Services\ClientCommunications\ClientOutbox')
 @use('App\Support\RussianPhone')
 
 <flux:card class="space-y-4">
@@ -61,6 +63,16 @@
                                     {{ $registration->participant->notificationLabel() }}
                                 @endif
                             </flux:text>
+                            @if ($registration->cancelled_at === null)
+                                @foreach ($registration->messageRecipients() as $recipient)
+                                    @if ($reason = app(ClientOutbox::class)->problem($recipient, ClientMessage::GAME_NOTICE))
+                                        <flux:text size="sm">{{ $recipient->name ?: 'Игрок №'.$recipient->id }} · {{ $reason }}</flux:text>
+                                    @endif
+                                @endforeach
+                                @if ($registration->team?->captainParticipant === null)
+                                    <flux:text size="sm">У капитана нет подключённого аккаунта.</flux:text>
+                                @endif
+                            @endif
                             @foreach ($registration->deliveries as $delivery)
                                 <flux:text size="sm" variant="subtle">
                                     {{ $delivery->type === RegistrationDelivery::CONFIRMATION ? 'Подтверждение' : 'Напоминание · '.str($delivery->event_key)->afterLast(':') }}

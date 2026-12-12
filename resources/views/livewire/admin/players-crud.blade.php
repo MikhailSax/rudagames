@@ -185,6 +185,10 @@
                             <flux:link :href="route('admin.client-chat', ['contact' => $account->id])" wire:navigate>
                                 {{ $account->name ?: 'Без имени' }} · {{ $account->provider->label() }} · №{{ $account->id }} · {{ $account->phone ?: 'без телефона' }}
                             </flux:link>
+                            <div>
+                                <flux:text size="sm">{{ $account->notificationLabel() }}</flux:text>
+                                <flux:text size="sm">{{ $account->marketingLabel() }}</flux:text>
+                            </div>
                             <div class="flex flex-wrap gap-2">
                                 <flux:button size="sm" wire:click="unlinkParticipant({{ $account->id }})" wire:confirm="Удалить связь с этим аккаунтом?">Отвязать</flux:button>
                                 <flux:button size="sm" wire:click="confirmAccountDeletion({{ $account->id }})">Удалить аккаунт</flux:button>

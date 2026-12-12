@@ -22,6 +22,8 @@ Route::get('/', [PublicGameController::class, 'index'])->name('home');
 Route::get('/games/{game}', [PublicGameController::class, 'show'])->whereNumber('game')->name('games.show');
 Route::post('/games/{game}/registrations', [GameRegistrationController::class, 'store'])
     ->whereNumber('game')->middleware('throttle:15,1')->name('games.registrations.store');
+Route::get('/games/{game}/registration/channel', [GameRegistrationController::class, 'connectionStatus'])
+    ->whereNumber('game')->middleware('throttle:registration-channel')->name('games.registrations.channel');
 Route::patch('/games/{game}/registration', [GameRegistrationController::class, 'update'])
     ->whereNumber('game')->middleware('throttle:15,1')->name('games.registrations.update');
 Route::post('/games/{game}/contact', [PlayerAccountController::class, 'contact'])

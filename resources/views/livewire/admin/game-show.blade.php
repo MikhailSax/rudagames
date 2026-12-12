@@ -21,6 +21,9 @@
         </div>
 
         <div class="flex flex-wrap gap-2">
+            @if ($this->websiteRegistrations->whereNull('cancelled_at')->isNotEmpty())
+                <flux:button wire:click="openGameNotice">Сообщить участникам</flux:button>
+            @endif
             <flux:button variant="ghost" wire:click="openEdit">Изменить</flux:button>
             @if ($game->cancelled_at && $game->isUpcoming())
                 <flux:button variant="ghost" wire:click="restoreGame">Восстановить игру</flux:button>
@@ -32,6 +35,35 @@
             @endif
         </div>
     </div>
+
+    @if ($gameNoticeStatus)
+        <flux:text role="status">{{ $gameNoticeStatus }}</flux:text>
+    @endif
+    <flux:modal name="game-notice" class="w-full max-w-xl">
+        <div class="space-y-4">
+            <flux:heading size="lg">Сообщение участникам игры</flux:heading>
+            <flux:textarea wire:model.live.blur="gameNoticeText" label="Текст сообщения" rows="5" maxlength="2500" />
+            <flux:checkbox wire:model.live="includeUnsubscribed" label="Включить получателей без подписки на анонсы" />
+            @if ($gameNoticePreview !== null)
+                <p>Получателей · {{ count($gameNoticePreview['recipients']) }}. Из них без подписки на анонсы · {{ $gameNoticePreview['unsubscribed'] }}.</p>
+                @if ($gameNoticePreview['unavailable'] !== [])
+                    <details>
+                        <summary class="cursor-pointer">Кому сообщение не уйдёт · {{ count($gameNoticePreview['unavailable']) }}</summary>
+                        <ul class="mt-2 max-h-40 list-disc overflow-y-auto pl-5 text-sm">
+                            @foreach ($gameNoticePreview['unavailable'] as $reason)
+                                <li>{{ $reason }}</li>
+                            @endforeach
+                        </ul>
+                    </details>
+                @endif
+                @if ($gameNoticePreview['recipients'] !== [])
+                    <flux:button variant="primary" wire:click="sendGameNotice" wire:loading.attr="disabled">Подтвердить отправку</flux:button>
+                @endif
+            @else
+                <flux:button wire:click="previewGameNotice" wire:loading.attr="disabled">Проверить получателей</flux:button>
+            @endif
+        </div>
+    </flux:modal>
 
     @if ($reviewPlayedAt !== null)
         <div x-init="$wire.openDateReview()">

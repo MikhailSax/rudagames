@@ -1,5 +1,8 @@
 <div class="space-y-6">
-    <flux:heading size="xl">Рассылка</flux:heading>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <flux:heading size="xl">Рассылка анонсов и акций</flux:heading>
+        <flux:button as="a" :href="route('admin.games')" wire:navigate>Выбрать игру для сообщения участникам</flux:button>
+    </div>
 
     @if ($queuedCount !== null)
         <flux:callout variant="success" icon="check-circle">

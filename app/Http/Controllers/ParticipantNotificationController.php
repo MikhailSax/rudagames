@@ -60,7 +60,7 @@ class ParticipantNotificationController
             return $this->connectionResponse($target, $participant->provider, $channel->connect($participant));
         }
 
-        if ($data['action'] === 'enable' && $participant->messenger_id === null) {
+        if ($data['action'] === 'enable' && ! $participant->hasAvailableMessengerChat()) {
             return $target->with('play_notification_status', 'Сначала подключите личный диалог с организатором.');
         }
 
@@ -100,8 +100,9 @@ class ParticipantNotificationController
             }
 
             $allow = $data['decision'] === 'allow';
-            $locked->marketing_consent_at = $allow && ($data['marketing'] ?? false)
-                ? ($locked->marketing_consent_at ?? now('UTC')) : null;
+            if (array_key_exists('marketing', $data)) {
+                $locked->setMarketingChoice($allow && (bool) $data['marketing']);
+            }
 
             if (! $allow || $locked->hasAvailableMessengerChat()) {
                 $channel->setConsent($locked, $allow);
@@ -158,7 +159,7 @@ class ParticipantNotificationController
             $messageId = $request->input('object.message.conversation_message_id') ?? $request->input('object.message.id');
             if (is_int($sender) && $sender > 0 && $sender === $peer) {
                 $body = is_string($body) ? trim($body) : '';
-                if (preg_match('/^play_[A-Za-z0-9]{32}$/D', $body)) {
+                if (preg_match('/^play_(?:r_)?[A-Za-z0-9]{32}$/D', $body)) {
                     $channel->confirmLink(Provider::VK, $body, (string) $sender);
                 } elseif (is_int($messageId) && $messageId > 0) {
                     $photos = collect($request->input('object.message.attachments', []))

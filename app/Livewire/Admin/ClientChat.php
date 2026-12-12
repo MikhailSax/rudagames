@@ -4,6 +4,7 @@ namespace App\Livewire\Admin;
 
 use App\Models\Game;
 use App\Models\Participant;
+use App\Services\ClientCommunications\AfterGameMessages;
 use App\Services\ClientCommunications\ClientOutbox;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -90,7 +91,7 @@ class ClientChat extends Component
         return $history;
     }
 
-    public function send(): void
+    public function send(ClientOutbox $outbox, AfterGameMessages $afterGame): void
     {
         $participant = $this->contact;
         abort_if($participant === null, 404);
@@ -125,10 +126,11 @@ class ClientChat extends Component
                 Storage::disk('local')->delete($path);
             }
         }
+        rescue(fn () => $outbox->deliverDue($message->id, $afterGame));
         $this->replyKey = (string) Str::uuid();
         $this->reset(['reply', 'photo']);
         $this->resetPage('history');
-        unset($this->history);
+        unset($this->contact, $this->problem, $this->history);
     }
 
     public function render()

@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Services\ClientCommunications\AttendanceReport;
 use App\Services\ClientCommunications\ClientInbox;
 use App\Services\ParticipantAuth\Provider;
+use App\Services\RegistrationNotifications\NotificationChannel;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
@@ -37,6 +38,7 @@ it('allows a captain to change the party size and book again without granting ac
     $this->travelTo(Carbon::parse('2026-12-10 08:00:00', 'UTC'));
     $game = registrationGame();
     $captain = Participant::create(['provider' => 'telegram', 'provider_subject' => 'account']);
+    confirmRegistrationChat($captain);
     $crmTeam = Team::create(['current_name' => 'Команда Комета', 'phone' => '79011234567']);
 
     $this->actingAs($captain, 'participant');
@@ -61,6 +63,9 @@ it('shows authenticated inbound photos, a staff reply and automatic confirmation
     $game = registrationGame();
     $inbox = app(ClientInbox::class);
     $contact = $inbox->login($provider, ['provider_subject' => '321', 'name' => 'Капитан', 'messenger_id' => $provider === Provider::Telegram ? '321' : null]);
+    $contact->update(['messenger_id' => '321']);
+    confirmRegistrationChat($contact);
+    Http::fake(['api.vk.com/method/messages.isMessagesFromGroupAllowed' => Http::response(['response' => ['is_allowed' => 1]])]);
     $this->actingAs($contact, 'participant')->post(route('games.registrations.store', $game), captainForm($contact));
     $this->post(route('games.contact', $game))->assertRedirect($provider === Provider::Telegram ? 'https://t.me/quiz_test_bot?start=organizer' : 'https://vk.me/club100');
     $this->travel(1)->minute();
@@ -91,7 +96,10 @@ it('shows authenticated inbound photos, a staff reply and automatic confirmation
 
     $this->travel(1)->minute();
     $chat = Livewire::actingAs(User::factory()->create(), 'web')->test(ClientChat::class);
-    $chat->call('open', $contact->id)->set('reply', 'Спасибо за фото')->call('send')->assertHasNoErrors();
+    $chat->call('open', $contact->id)->set('reply', 'Спасибо за фото')->call('send')
+        ->assertHasNoErrors()->assertSee('Принято мессенджером');
+    expect($contact->clientMessages()->where('kind', 'reply')->sole()->status)->toBe('sent');
+    Http::assertSentCount($provider === Provider::Telegram ? 1 : 2);
     $this->artisan('clients:deliver')->assertSuccessful();
     $this->travel(1)->minute();
     $this->artisan('registrations:deliver')->assertSuccessful();
@@ -112,6 +120,40 @@ it('opens a Telegram contact on the first direct message and keeps it when that 
         ->and($after->clientMessages()->where('kind', 'incoming')->sole()->body)->toBe('Добрый день');
 });
 
+it('reuses the Telegram account when the same user signs in through a different bot', function () {
+    $previous = Participant::create(['provider' => 'telegram', 'provider_subject' => 'old-bot-subject', 'messenger_id' => '321']);
+    $previous->teams()->create(['current_name' => 'Комета']);
+
+    $current = app(ClientInbox::class)->login(Provider::Telegram, [
+        'provider_subject' => 'new-bot-subject', 'name' => 'Капитан', 'messenger_id' => '321',
+    ]);
+
+    expect($current->id)->toBe($previous->id)
+        ->and($current->provider_subject)->toBe('new-bot-subject')
+        ->and($current->teams()->sole()->current_name)->toBe('Комета')
+        ->and(Participant::count())->toBe(1);
+});
+
+it('lets the current Telegram account confirm a registration link when a historical duplicate exists', function () {
+    $other = Participant::create(['provider' => 'telegram', 'provider_subject' => 'old-bot-subject', 'messenger_id' => '321']);
+    $other->teams()->create(['current_name' => 'Историческая команда']);
+    $participant = Participant::create(['provider' => 'telegram', 'provider_subject' => 'current-bot-subject', 'messenger_id' => '321']);
+    $notifications = app(NotificationChannel::class);
+    $link = $notifications->connect($participant, registration: true);
+
+    $current = app(ClientInbox::class)->login(Provider::Telegram, [
+        'provider_subject' => 'current-bot-subject', 'name' => null, 'messenger_id' => '321',
+    ]);
+    $this->postJson(route('telegram.webhook'), ['message' => [
+        'chat' => ['id' => 321, 'type' => 'private'], 'from' => ['id' => 321], 'text' => '/start '.$link['code'],
+    ]], ['X-Telegram-Bot-Api-Secret-Token' => 'telegram-secret'])->assertNoContent();
+
+    expect($current->id)->toBe($participant->id)
+        ->and($current->refresh()->hasAvailableMessengerChat())->toBeTrue()
+        ->and($other->refresh()->messenger_id)->toBeNull()
+        ->and($other->teams()->sole()->current_name)->toBe('Историческая команда');
+});
+
 it('sends staff photos and serves them only in the authenticated admin panel', function (Provider $provider) {
     Storage::fake('local');
     Http::fake([
@@ -127,7 +169,7 @@ it('sends staff photos and serves them only in the authenticated admin panel', f
     $bytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6zYQAAAAASUVORK5CYII=');
     Livewire::actingAs(User::factory()->create(), 'web')->test(ClientChat::class)
         ->call('open', $contact->id)->set('photo', UploadedFile::fake()->createWithContent('photo.png', $bytes))
-        ->call('send')->assertHasNoErrors();
+        ->call('send')->assertHasNoErrors()->assertSee('Принято мессенджером');
     $this->artisan('clients:deliver')->assertSuccessful();
     $message = ClientMessage::sole();
     expect($message->status)->toBe('sent');
@@ -137,13 +179,38 @@ it('sends staff photos and serves them only in the authenticated admin panel', f
     $this->actingAs($contact, 'participant')->get($photoUrl)->assertRedirect(route('login'));
 })->with([Provider::Telegram, Provider::VK]);
 
+it('retries an immediate staff reply through the scheduled outbox after a temporary limit', function () {
+    Http::fake(['api.telegram.org/*/sendMessage' => Http::sequence()
+        ->push(['ok' => false, 'error_code' => 429, 'parameters' => ['retry_after' => 90]], 429)
+        ->push(['ok' => true, 'result' => ['message_id' => 1]])]);
+    $contact = Participant::create(['provider' => Provider::Telegram, 'provider_subject' => '103', 'messenger_id' => '103']);
+    $contact->forceFill(['last_inbound_at' => now('UTC')])->save();
+
+    Livewire::actingAs(User::factory()->create(), 'web')->test(ClientChat::class)
+        ->call('open', $contact->id)->set('reply', 'Увидимся на игре')
+        ->call('send')->assertHasNoErrors()->assertSee('В очереди');
+    Http::assertSentCount(1);
+    $message = ClientMessage::sole();
+    expect($message->status)->toBe('pending')->and($message->attempts)->toBe(1);
+    $this->travel(89)->seconds();
+    $this->artisan('clients:deliver')->assertSuccessful();
+    Http::assertSentCount(1);
+
+    $this->travel(1)->seconds();
+    $this->artisan('clients:deliver')->assertSuccessful();
+    $this->artisan('clients:deliver')->assertSuccessful();
+    Http::assertSentCount(2);
+    expect($message->refresh()->status)->toBe('sent')->and($message->attempts)->toBe(2);
+});
+
 it('uses a staff-created extra reminder and rechecks cancellations and scenario switches', function () {
     $this->travelTo(Carbon::parse('2026-12-10 07:00:00', 'UTC'));
     $game = registrationGame();
     $early = Participant::create(['provider' => 'telegram', 'provider_subject' => 'yes', 'messenger_id' => '101']);
     $cancelled = Participant::create(['provider' => 'telegram', 'provider_subject' => 'no', 'messenger_id' => '102']);
     foreach ([$early, $cancelled] as $contact) {
-        $this->actingAs($contact, 'participant')->post(route('games.registrations.store', $game), captainForm($contact, ['notify' => 1]));
+        confirmRegistrationChat($contact);
+        $this->actingAs($contact, 'participant')->post(route('games.registrations.store', $game), captainForm($contact));
     }
     $this->patch(route('games.registrations.update', $game), ['action' => 'cancel']);
     Http::fake(['api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 12]])]);

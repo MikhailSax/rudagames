@@ -6,6 +6,7 @@ use App\Models\ClientMessage;
 use App\Models\Participant;
 use App\Services\ParticipantAuth\Provider;
 use App\Services\RegistrationNotifications\Messenger;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 class ClientOutbox
@@ -14,6 +15,7 @@ class ClientOutbox
 
     public function problem(Participant $participant, string $kind): ?string
     {
+        $gameNotice = in_array($kind, [ClientMessage::GAME_NOTICE, ClientMessage::SUBSCRIBER_GAME_NOTICE], true);
         if ($participant->chat_revoked_at !== null
             || ($participant->notification_status === Participant::REVOKED && $participant->last_inbound_at === null && $participant->chat_allowed_at === null)) {
             return 'Разрешение на сообщения отозвано';
@@ -22,11 +24,14 @@ class ClientOutbox
             || ($participant->notification_status !== Participant::ENABLED && $participant->last_inbound_at === null && $participant->chat_allowed_at === null)) {
             return 'Клиент ещё не подключил диалог в мессенджере';
         }
-        if ($kind === 'campaign' && $participant->marketing_consent_at === null) {
-            return 'Клиент не подписан на рассылку';
+        if (($kind === 'campaign' || $gameNotice) && ! $participant->hasAvailableMessengerChat()) {
+            return 'Клиент ещё не подключил диалог в мессенджере';
         }
-        if (in_array($kind, ['after_game', 'feedback', 'welcome'], true) && $participant->notification_status !== Participant::ENABLED) {
+        if (($gameNotice || in_array($kind, ['after_game', 'feedback', 'welcome'], true)) && $participant->notification_status !== Participant::ENABLED) {
             return 'Клиент не включил уведомления об играх';
+        }
+        if (in_array($kind, ['campaign', ClientMessage::SUBSCRIBER_GAME_NOTICE], true) && $participant->marketing_consent_at === null) {
+            return 'Клиент не подписан на рассылку';
         }
         if ($kind === 'welcome' && ! $participant->hasAvailableMessengerChat()) {
             return 'Клиент ещё не подключил диалог в мессенджере';
@@ -64,21 +69,37 @@ class ClientOutbox
         $expired->update(['status' => 'pending', 'claimed_at' => null, 'next_attempt_at' => now('UTC')]);
 
         $deadline = hrtime(true) + 35_000_000_000;
-        $due = ClientMessage::query()->where('status', 'pending')->where('next_attempt_at', '<=', now('UTC'))
-            ->when(! $gameMessagesEnabled, fn ($query) => $query->where('kind', '!=', 'after_game'));
-        foreach ((clone $due)->orderBy('next_attempt_at')->orderBy('id')->limit(100)->pluck('id') as $id) {
+        foreach ($this->dueMessages()->orderBy('next_attempt_at')->orderBy('id')->limit(100)->pluck('id') as $id) {
             if (hrtime(true) >= $deadline) {
                 break;
             }
-            if ((clone $due)->whereKey($id)->update([
-                'status' => 'sending', 'claimed_at' => now('UTC'), 'attempts' => DB::raw('attempts + 1'),
-            ]) === 1) {
-                $message = ClientMessage::query()->with(['participant', 'game', 'scenario', 'team', 'participation.websiteRegistration.participant', 'participation.team.captainParticipant'])->find($id);
-                if ($message !== null) {
-                    $this->deliver($message, $afterGame);
-                }
-            }
+            $this->deliverDue($id, $afterGame);
         }
+    }
+
+    public function deliverDue(int $id, AfterGameMessages $afterGame): void
+    {
+        $claimed = $this->dueMessages()->whereKey($id)->update([
+            'status' => 'sending', 'claimed_at' => now('UTC'), 'attempts' => DB::raw('attempts + 1'),
+        ]);
+        if ($claimed !== 1) {
+            return;
+        }
+
+        $message = ClientMessage::query()->with([
+            'participant', 'game', 'scenario', 'team', 'participation.websiteRegistration.participant',
+            'participation.team.captainParticipant',
+        ])->whereKey($id)->first();
+        if ($message !== null) {
+            $this->deliver($message, $afterGame);
+        }
+    }
+
+    /** @return Builder<ClientMessage> */
+    private function dueMessages(): Builder
+    {
+        return ClientMessage::query()->where('status', 'pending')->where('next_attempt_at', '<=', now('UTC'))
+            ->when(! config('games.delivery_enabled'), fn (Builder $query) => $query->where('kind', '!=', 'after_game'));
     }
 
     private function deliver(ClientMessage $message, AfterGameMessages $afterGame): void
@@ -93,6 +114,8 @@ class ClientOutbox
             return;
         }
         if (($message->kind === 'campaign' && ($message->team?->captain_participant_id !== $participant->id || $message->team?->archived_at !== null))
+            || (in_array($message->kind, [ClientMessage::GAME_NOTICE, ClientMessage::SUBSCRIBER_GAME_NOTICE], true)
+                && ! GameNotices::stillEligible($message, $participant))
             || ($message->kind === 'after_game' && ! $afterGame->stillEligible($message))) {
             $this->finish($message, 'skipped', 'audience_changed');
 
@@ -111,6 +134,7 @@ class ClientOutbox
             Participant::query()->whereKey($participant->id)
                 ->where('messenger_id', $participant->messenger_id)
                 ->where('last_inbound_at', $participant->getRawOriginal('last_inbound_at'))
+                ->where('chat_allowed_at', $participant->getRawOriginal('chat_allowed_at'))
                 ->update(['chat_revoked_at' => now('UTC')]);
         }
         if ($status === 'pending' && $message->attempts >= 5) {

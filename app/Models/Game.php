@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\RegistrationNotifications\DeliverRegistrations;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -10,8 +11,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
+/** @property array{id: string, body: string}|null $notice_draft */
 class Game extends Model
 {
     use HasFactory;
@@ -41,7 +44,46 @@ class Game extends Model
         'unverified_revenue' => 'decimal:2',
         'actual_expenses' => 'decimal:2',
         'report_ready_at' => 'datetime',
+        'notice_draft' => 'array',
     ];
+
+    protected static function booted(): void
+    {
+        static::updating(function (Game $game): void {
+            if (! $game->isDirty(['cancelled_at', 'played_at', 'venue_id', 'venue'])) {
+                return;
+            }
+
+            if ($game->cancelled_at !== null) {
+                $body = 'Игра «'.$game->name.'» '.$game->localStart()->format('d.m.Y в H:i').' отменена.';
+            } else {
+                $changes = [];
+                if ($game->isDirty('played_at')) {
+                    $changes[] = 'Прежнее время — '.$game->getOriginal('played_at')->format('d.m.Y в H:i')
+                        .'. Новое время — '.$game->localStart()->format('d.m.Y в H:i').'.';
+                }
+                if ($game->isDirty(['venue_id', 'venue'])) {
+                    $oldVenue = $game->getOriginal('venue');
+                    $oldVenueId = $game->getOriginal('venue_id');
+                    $newVenue = $game->venueRecord()->first()->name ?? $game->venue;
+                    if ($oldVenueId !== null) {
+                        $oldVenue = Venue::query()->whereKey($oldVenueId)->first()->name ?? $oldVenue;
+                    }
+                    $changes[] = 'Прежняя площадка — '.($oldVenue ?: 'уточняется')
+                        .'. Новая площадка — '.($newVenue ?: 'уточняется').'.';
+                }
+                $body = $changes === [] ? null : 'Изменения по игре «'.$game->name.'».'."\n".implode("\n", $changes);
+            }
+
+            $game->notice_draft = $body === null ? null : ['id' => (string) Str::uuid(), 'body' => $body];
+        });
+
+        static::updated(function (Game $game): void {
+            if ($game->wasChanged(['cancelled_at', 'played_at'])) {
+                app(DeliverRegistrations::class)->rescheduleReminders($game);
+            }
+        });
+    }
 
     /** @param array<string, mixed> $attributes */
     public function updateSchedule(array $attributes, ?string $expectedStart): void
@@ -55,12 +97,6 @@ class Game extends Model
             }
 
             $game->update($attributes);
-            if ($game->wasChanged('played_at')) {
-                RegistrationDelivery::query()->where('type', RegistrationDelivery::REMINDER)
-                    ->whereIn('status', ['pending', 'blocked'])
-                    ->whereHas('registration', fn ($query) => $query->where('game_id', $game->id))
-                    ->update(['message_text' => null]);
-            }
         }, attempts: 3);
     }
 
@@ -83,6 +119,7 @@ class Game extends Model
         return $this->hasMany(GameRegistration::class);
     }
 
+    /** @return HasMany<GameRegistration, $this> */
     /** @return HasMany<GameRegistration, $this> */
     public function activeWebsiteRegistrations(): HasMany
     {

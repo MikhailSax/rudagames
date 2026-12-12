@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\Game;
-use App\Models\Participant;
 use App\Services\ClientCommunications\ClientInbox;
 use App\Services\ParticipantAuth\OAuthClient;
 use App\Services\ParticipantAuth\Provider;
@@ -88,10 +87,9 @@ class ParticipantAuthController
         }
 
         $participant = $inbox->login($provider, $identity);
-        $checkedAt = now()->timestamp;
-        if ($provider === Provider::VK && in_array($participant->notification_status, [Participant::UNCONFIRMED, Participant::AWAITING_CHANNEL], true)
-            && $messenger->vkHasPermission($participant->messenger_id ?? $participant->provider_subject)) {
-            $inbox->setPermission($provider, $participant->messenger_id ?? $participant->provider_subject, true, $checkedAt);
+        $checkedAt = now()->getTimestamp();
+        if ($provider === Provider::VK && ($permission = $messenger->vkPermission($participant->messenger_id ?? $participant->provider_subject)) !== null) {
+            $inbox->setPermission($provider, $participant->messenger_id ?? $participant->provider_subject, $permission, $checkedAt);
             $participant->refresh();
         }
 
@@ -109,7 +107,8 @@ class ParticipantAuthController
     public function logout(Request $request): RedirectResponse
     {
         Auth::guard('participant')->logout();
-        $request->session()->forget([self::ATTEMPT, 'play.feedback_return', 'play.feedback_draft']);
+        $request->session()->forget([self::ATTEMPT, 'play.feedback_return', 'play.feedback_draft', GameRegistrationController::DRAFT_SESSION,
+            'registration_connection']);
         $request->session()->regenerate(true);
 
         return redirect()->route('home');

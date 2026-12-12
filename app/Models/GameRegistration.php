@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Collection;
 
 class GameRegistration extends Model
 {
@@ -17,6 +18,7 @@ class GameRegistration extends Model
 
     protected $casts = ['cancelled_at' => 'datetime', 'registered_at' => 'datetime'];
 
+    /** @return BelongsTo<Team, $this> */
     public function team(): BelongsTo
     {
         return $this->belongsTo(Team::class);
@@ -44,6 +46,12 @@ class GameRegistration extends Model
     public function canManage(Participant $participant): bool
     {
         return $this->participant_id === $participant->id || $this->team?->captain_participant_id === $participant->id;
+    }
+
+    /** @return Collection<int, Participant> */
+    public function messageRecipients(): Collection
+    {
+        return collect(array_filter([$this->participant, $this->team?->captainParticipant]))->unique('id')->values();
     }
 
     /** @return HasMany<RegistrationDelivery, $this> */

@@ -34,7 +34,7 @@
                             @class(['max-w-[90%] rounded-lg px-4 py-3 text-sm', 'self-start bg-zinc-100 dark:bg-zinc-700' => $incoming, 'self-end bg-violet-100 dark:bg-violet-950' => ! $incoming])>
                             <p class="text-xs text-zinc-600 dark:text-zinc-300">
                                 {{ \Illuminate\Support\Carbon::parse($item->message_time, 'UTC')->setTimezone(config('games.timezone'))->format('d.m.Y H:i') }}
-                                · {{ ['incoming' => 'Входящее', 'reply' => 'Ответ сотрудника', 'campaign' => 'Рассылка', 'confirmation' => 'Подтверждение записи', 'reminder' => 'Напоминание', 'after_game' => 'После игры', 'team_access' => 'Доступ к команде', 'welcome' => 'Создание кабинета'][$item->kind] }}
+                                · {{ ['incoming' => 'Входящее', 'reply' => 'Ответ сотрудника', 'campaign' => 'Рассылка', 'game_notice' => 'Сообщение участникам игры', 'subscriber_game_notice' => 'Сообщение участникам игры', 'confirmation' => 'Подтверждение записи', 'reminder' => 'Напоминание', 'after_game' => 'После игры', 'team_access' => 'Доступ к команде', 'welcome' => 'Создание кабинета'][$item->kind] }}
                                 @unless ($incoming)
                                     · {{ \App\Models\ClientMessage::STATUS_LABELS[$item->status] ?? $item->status }}
                                 @endunless

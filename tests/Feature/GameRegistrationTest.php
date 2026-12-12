@@ -32,6 +32,17 @@ function captainForm(?Participant $captain = null, array $attributes = []): arra
     return $attributes + ['team_id' => $team?->id, 'players_count' => 6, 'captain_name' => ' Анна ', 'captain_phone' => '8 (901) 123-45-67'];
 }
 
+function confirmRegistrationChat(Participant $participant): Participant
+{
+    $participant->forceFill([
+        'messenger_id' => $participant->messenger_id ?? (string) (1000 + $participant->id),
+        'chat_allowed_at' => now('UTC'),
+        'notification_status' => Participant::ENABLED,
+    ])->save();
+
+    return $participant;
+}
+
 test('a participant can sign up from the cabinet, with validation and an idempotent result', function () {
     $this->travelTo(Carbon::parse('2026-12-10 10:59:59', 'UTC'));
     $game = registrationGame();
@@ -42,6 +53,7 @@ test('a participant can sign up from the cabinet, with validation and an idempot
     $this->assertDatabaseCount('game_registrations', 0);
 
     $captain = Participant::create(['provider' => 'telegram', 'provider_subject' => 'captain-1', 'name' => 'Анна']);
+    confirmRegistrationChat($captain);
     $this->actingAs($captain, 'participant');
     $this->get(route('play.account'))->assertOk()->assertSeeText('Ближайшие игры')->assertSee(route('games.show', $game));
     $this->get($show)->assertOk()->assertSeeText('Создать команду')->assertSeeText('Найти команду');
@@ -68,11 +80,11 @@ test('a participant can sign up from the cabinet, with validation and an idempot
     $this->assertDatabaseCount('game_participations', 0);
     expect((float) $game->refresh()->actual_revenue)->toBe(1300.0);
 
-    $this->get($show)->assertSeeText('Вы записаны')->assertSeeText('Команда Комета');
+    $this->get($show)->assertSeeText('Команда записана')->assertSeeText('Команда Комета');
     $this->get(route('play.account'))->assertSeeText('Моя заявка')->assertSeeText('Команда Комета');
 
     $this->travelTo(Carbon::parse('2026-12-10 11:00:00', 'UTC'));
-    $this->get($show)->assertSeeText('Вы записаны');
+    $this->get($show)->assertSeeText('Команда записана');
     $this->get(route('play.account'))->assertSeeText('Команда Комета')->assertSeeText('Пока нет предстоящих игр');
 
     $other = Participant::create(['provider' => 'vk', 'provider_subject' => '103']);
@@ -89,6 +101,7 @@ test('a captain adds a required phone at booking and can edit it for future book
     $nextGame = $game->replicate();
     $nextGame->save();
     $captain = Participant::create(['provider' => 'vk', 'provider_subject' => 'captain-phone', 'name' => 'Анна']);
+    confirmRegistrationChat($captain);
     $profile = route('play.account', ['section' => 'profile']);
     $signup = route('games.show', $game);
     $submit = route('games.registrations.store', $game);
@@ -125,6 +138,7 @@ test('a captain can save, edit and clear a private registration comment before t
     $this->travelTo(Carbon::parse('2026-12-10 10:00:00', 'UTC'));
     $game = registrationGame();
     $captain = Participant::create(['provider' => 'vk', 'provider_subject' => 'captain-with-comment', 'name' => 'Анна']);
+    confirmRegistrationChat($captain);
     $form = captainForm($captain);
     $show = route('games.show', $game);
     $store = route('games.registrations.store', $game);
@@ -179,6 +193,7 @@ test('staff can manage a website registration and cancelling a game retains its 
     $this->travelTo(Carbon::parse('2026-12-10 10:00:00', 'UTC'));
     $game = registrationGame();
     $person = Participant::create(['provider' => 'vk', 'provider_subject' => '123']);
+    confirmRegistrationChat($person);
     $this->actingAs($person, 'participant')->post(route('games.registrations.store', $game), captainForm($person))->assertRedirect();
     $registration = GameRegistration::sole();
 

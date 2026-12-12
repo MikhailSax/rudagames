@@ -41,6 +41,7 @@ class PublicGameController
         $registrations = collect();
         $teams = collect();
         $canRegister = false;
+        $draft = [];
         if ($participant instanceof Participant) {
             $registrations = $game->websiteRegistrations()
                 ->when($game->isOpenForRegistration(), fn ($entry) => $entry->visibleTo($participant),
@@ -50,9 +51,14 @@ class PublicGameController
             $teams = Team::query()->availableTo($participant)->orderBy('current_name')->get()
                 ->whereNotIn('id', $active->pluck('team_id')->filter());
             $canRegister = ! $game->activeWebsiteRegistrations()->where('participant_id', $participant->id)->exists();
+            $saved = $request->session()->get(GameRegistrationController::DRAFT_SESSION);
+            if (($saved['game'] ?? null) === $game->id && ($saved['participant'] ?? null) === $participant->id
+                && ($saved['expires_at'] ?? 0) > now()->timestamp) {
+                $draft = $saved['fields'];
+            }
         }
 
-        return response()->view('public-games.show', compact('game', 'participant', 'registrations', 'teams', 'canRegister'))
+        return response()->view('public-games.show', compact('game', 'participant', 'registrations', 'teams', 'canRegister', 'draft'))
             ->header('Cache-Control', 'private, no-store');
     }
 

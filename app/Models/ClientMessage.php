@@ -5,8 +5,13 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+/** @property string|null $game_notice_revision */
 class ClientMessage extends Model
 {
+    public const GAME_NOTICE = 'game_notice';
+
+    public const SUBSCRIBER_GAME_NOTICE = 'subscriber_game_notice';
+
     public const STATUS_LABELS = [
         'sent' => 'Принято мессенджером',
         'pending' => 'В очереди',
@@ -19,7 +24,7 @@ class ClientMessage extends Model
 
     protected $fillable = [
         'participant_id', 'game_id', 'team_id', 'participation_id', 'scenario_id', 'staff_id',
-        'kind', 'event_key', 'body', 'photos', 'status', 'manual', 'occurred_at', 'scheduled_for', 'next_attempt_at',
+        'kind', 'event_key', 'body', 'photos', 'status', 'manual', 'occurred_at', 'scheduled_for', 'next_attempt_at', 'game_notice_revision',
     ];
 
     protected $casts = [
@@ -53,6 +58,7 @@ class ClientMessage extends Model
         return $this->belongsTo(Team::class);
     }
 
+    /** @return BelongsTo<Game, $this> */
     /** @return BelongsTo<Game, $this> */
     public function game(): BelongsTo
     {

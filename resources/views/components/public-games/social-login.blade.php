@@ -19,7 +19,9 @@
     @endforeach
 </div>
 
-@if (Provider::Telegram->isConfigured() || Provider::VK->isConfigured())
+@if (Provider::Telegram->isConfigured())
+    <p class="mt-3 text-sm text-slate-600">При входе через Telegram разрешите боту присылать сообщения. Так вы получите подтверждение записи и напоминания об игре. Подключить бота можно и во время записи.</p>
+@elseif (Provider::VK->isConfigured())
     <p class="mt-3 text-sm text-slate-600">Если разрешите сообщения, в выбранный мессенджер придут подтверждение записи и напоминание. Ответить организатору можно прямо в переписке.</p>
 @endif
 

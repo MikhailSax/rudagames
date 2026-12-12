@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Admin;
 
+use App\Models\ClientMessage;
 use App\Models\ExpenseCategory;
 use App\Models\Game;
 use App\Models\GameCategory;
@@ -11,9 +12,11 @@ use App\Models\MessageScenario;
 use App\Models\Product;
 use App\Models\RudaRegistration;
 use App\Models\Team;
+use App\Models\User;
 use App\Models\Venue;
 use App\Services\ClientCommunications\AfterGameMessages;
 use App\Services\ClientCommunications\AttendanceReport;
+use App\Services\ClientCommunications\GameNotices;
 use App\Services\GameFeedbackReadiness;
 use App\Services\PlayedGames;
 use App\Support\RussianPhone;
@@ -21,6 +24,7 @@ use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
@@ -77,6 +81,22 @@ class GameShow extends Component
     public string $websiteRegistrationPlayers = '';
 
     public ?string $attendanceStatus = null;
+
+    public string $gameNoticeText = '';
+
+    public bool $includeUnsubscribed = true;
+
+    #[Locked]
+    public ?string $gameNoticeKey = null;
+
+    #[Locked]
+    public ?string $gameNoticeRevision = null;
+
+    /** @var array{recipients: list<int>, unavailable: list<string>, unsubscribed: int}|null */
+    #[Locked]
+    public ?array $gameNoticePreview = null;
+
+    public ?string $gameNoticeStatus = null;
 
     public ?int $readinessScenarioId = null;
 
@@ -262,10 +282,67 @@ class GameShow extends Component
 
     public function restoreGame(): void
     {
-        Game::query()->whereKey($this->game->id)->upcoming()->whereNotNull('cancelled_at')
-            ->update(['cancelled_at' => null, 'cancellation_reason' => null]);
+        DB::transaction(function (): void {
+            Game::query()->whereKey($this->game->id)->upcoming()->whereNotNull('cancelled_at')->lockForUpdate()->first()
+                ?->update(['cancelled_at' => null, 'cancellation_reason' => null]);
+        }, attempts: 3);
         $this->game->refresh();
         unset($this->websitePlayersCount);
+    }
+
+    public function openGameNotice(): void
+    {
+        $draft = $this->game->refresh()->notice_draft;
+        if ($draft !== null && ClientMessage::where('game_id', $this->game->id)->where('game_notice_revision', $draft['id'])->exists()) {
+            $draft = null;
+        }
+        $this->gameNoticeRevision = $draft['id'] ?? null;
+        $this->gameNoticeKey = $this->gameNoticeRevision ?? (string) Str::uuid();
+        $this->gameNoticeText = $draft['body'] ?? '';
+        $this->gameNoticePreview = null;
+        $this->gameNoticeStatus = null;
+        $this->includeUnsubscribed = true;
+        $this->resetErrorBag('gameNoticeText');
+        $this->modal('game-notice')->show();
+    }
+
+    public function updatedIncludeUnsubscribed(): void
+    {
+        $this->gameNoticePreview = null;
+    }
+
+    public function updatedGameNoticeText(): void
+    {
+        $this->gameNoticePreview = null;
+    }
+
+    public function previewGameNotice(GameNotices $notices): void
+    {
+        abort_if($this->gameNoticeKey === null, 422);
+        $this->gameNoticeText = trim($this->gameNoticeText);
+        $this->validate(['gameNoticeText' => 'required|string|max:2500']);
+        $this->gameNoticePreview = $notices->preview($this->game->fresh(), $this->includeUnsubscribed);
+    }
+
+    public function sendGameNotice(GameNotices $notices): void
+    {
+        abort_if($this->gameNoticeKey === null || empty($this->gameNoticePreview['recipients']), 422);
+        $staff = auth('web')->user();
+        abort_unless($staff instanceof User, 403);
+        $count = $notices->queue(
+            $this->game, $this->gameNoticeKey, $this->gameNoticeRevision, $this->gameNoticeText,
+            $this->includeUnsubscribed, $this->gameNoticePreview['recipients'], $staff->id,
+        );
+        if ($count === null) {
+            $this->gameNoticePreview = null;
+            $this->addError('gameNoticeText', 'Расписание изменилось. Откройте сообщение заново.');
+
+            return;
+        }
+        $this->gameNoticeStatus = $count > 0 ? 'Сообщений в очереди · '.$count : 'Список изменился. Доступных получателей нет.';
+        $this->gameNoticePreview = null;
+        $this->gameNoticeKey = null;
+        $this->modal('game-notice')->close();
     }
 
     // Заявки из вебхука Руды teamRegistered. Участия появляются после statisticsSubmitted.

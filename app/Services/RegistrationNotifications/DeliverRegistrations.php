@@ -2,6 +2,7 @@
 
 namespace App\Services\RegistrationNotifications;
 
+use App\Models\Game;
 use App\Models\GameRegistration;
 use App\Models\MessageScenario;
 use App\Models\Participant;
@@ -9,7 +10,6 @@ use App\Models\RegistrationDelivery;
 use App\Services\ParticipantAuth\Provider;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class DeliverRegistrations
@@ -20,10 +20,52 @@ class DeliverRegistrations
 
     public function queueConfirmations(GameRegistration $registration): void
     {
-        $recipients = $this->recipients($registration);
+        $recipients = $registration->messageRecipients();
         foreach (MessageScenario::query()->where('event', MessageScenario::CONFIRMATION)->where('enabled', true)->get() as $scenario) {
             foreach ($recipients as $recipient) {
                 $this->queue($registration, $scenario, $registration->registered_at ?? $registration->created_at, $recipient);
+            }
+        }
+    }
+
+    public function queueReminders(GameRegistration $registration): void
+    {
+        $scenarios = MessageScenario::query()->where('event', MessageScenario::REMINDER)->where('enabled', true)->get();
+        $this->queueScheduledReminders($registration, $scenarios, includeFuture: true);
+    }
+
+    public function rescheduleReminders(Game $game): void
+    {
+        RegistrationDelivery::query()->where('type', RegistrationDelivery::REMINDER)
+            ->whereIn('status', ['pending', 'blocked'])
+            ->whereHas('registration', fn ($query) => $query->where('game_id', $game->id))
+            ->update(['status' => 'skipped', 'last_error' => $game->cancelled_at === null ? 'event_changed' : 'event_cancelled',
+                'next_attempt_at' => null, 'message_text' => null]);
+
+        if ($game->isOpenForRegistration()) {
+            $scenarios = MessageScenario::query()->where('event', MessageScenario::REMINDER)->where('enabled', true)->get();
+            $game->activeWebsiteRegistrations()->with(['participant', 'team.captainParticipant'])
+                ->chunkById(200, function ($registrations) use ($game, $scenarios): void {
+                    foreach ($registrations as $registration) {
+                        $registration->setRelation('game', $game);
+                        $this->queueScheduledReminders($registration, $scenarios, includeFuture: true);
+                    }
+                });
+        }
+    }
+
+    /** @param iterable<MessageScenario> $scenarios */
+    private function queueScheduledReminders(GameRegistration $registration, iterable $scenarios, bool $includeFuture = false): void
+    {
+        foreach ($scenarios as $scenario) {
+            $due = $scenario->scheduledAt($registration->game, $registration);
+            if ($due === null || ! $this->reminderApplies($registration, $scenario, $due)
+                || (! $includeFuture && now('UTC')->lt($due))) {
+                continue;
+            }
+
+            foreach ($registration->messageRecipients() as $recipient) {
+                $this->queue($registration, $scenario, $due, $recipient);
             }
         }
     }
@@ -36,16 +78,9 @@ class DeliverRegistrations
         if ($scenarios->isNotEmpty()) {
             GameRegistration::query()->whereNull('cancelled_at')
                 ->whereHas('game', fn (Builder $game) => $game->whereNull('cancelled_at')->upcoming())
-                ->with(['game', 'participant', 'team.members', 'team.captainParticipant'])->chunkById(200, function ($registrations) use ($scenarios): void {
+                ->with(['game', 'participant', 'team.captainParticipant'])->chunkById(200, function ($registrations) use ($scenarios): void {
                     foreach ($registrations as $registration) {
-                        foreach ($scenarios as $scenario) {
-                            $due = $scenario->scheduledAt($registration->game, $registration);
-                            if ($due !== null && $this->inReminderWindow($registration, $scenario, $due)) {
-                                foreach ($this->recipients($registration) as $recipient) {
-                                    $this->queue($registration, $scenario, $due, $recipient);
-                                }
-                            }
-                        }
+                        $this->queueScheduledReminders($registration, $scenarios);
                     }
                 });
         }
@@ -64,26 +99,13 @@ class DeliverRegistrations
 
             if ($claim === 1) {
                 $delivery = RegistrationDelivery::query()->with([
-                    'registration.game.venueRecord', 'registration.participant', 'registration.team', 'recipient', 'scenario',
+                    'registration.game.venueRecord', 'registration.participant', 'registration.team.captainParticipant', 'recipient', 'scenario',
                 ])->find($id);
                 if ($delivery !== null) {
                     $this->deliver($delivery);
                 }
             }
         }
-    }
-
-    /** @return Collection<int, Participant> */
-    private function recipients(GameRegistration $registration): Collection
-    {
-        $team = $registration->team;
-        if ($team === null) {
-            return collect([$registration->participant])->filter();
-        }
-
-        return $team->archived_at === null
-            ? $team->members->toBase()->concat([$team->captainParticipant])->filter()->unique('id')
-            : collect();
     }
 
     private function queue(GameRegistration $registration, MessageScenario $scenario, CarbonInterface $due, Participant $recipient): void
@@ -107,7 +129,7 @@ class DeliverRegistrations
 
     private function eventKey(GameRegistration $registration, MessageScenario $scenario, Participant $recipient): string
     {
-        $key = $scenario->default_key ? "{$scenario->event}:{$registration->id}" : "scenario:{$scenario->id}:{$registration->id}";
+        $key = $scenario->default_key ? "{$scenario->default_key}:{$registration->id}" : "scenario:{$scenario->id}:{$registration->id}";
         if ($registration->revision > 1) {
             $key .= ":v{$registration->revision}";
         }
@@ -121,13 +143,15 @@ class DeliverRegistrations
         return $key;
     }
 
-    private function inReminderWindow(GameRegistration $registration, MessageScenario $scenario, CarbonInterface $due): bool
+    private function reminderApplies(GameRegistration $registration, MessageScenario $scenario, CarbonInterface $due): bool
     {
         $registered = $registration->registered_at ?? $registration->created_at;
         $now = now('UTC');
 
-        return $registered->lt($due) && $now->gte($due) && $now->lt($registration->game->localStart())
-            && ($scenario->default_key !== MessageScenario::REMINDER
+        $start = $registration->game->localStart();
+
+        return $registered->lt($due) && $due->lt($start) && $now->lt($start)
+            && (! $scenario->isStandardReminder() || $now->lt($due)
                 || $now->setTimezone(config('games.timezone'))->isSameDay($due->copy()->setTimezone(config('games.timezone'))));
     }
 
@@ -135,7 +159,8 @@ class DeliverRegistrations
     {
         RegistrationDelivery::query()->where('status', 'blocked')->where('last_error', 'channel_not_enabled')
             ->where(fn (Builder $delivery) => $this->whereRecipient($delivery, fn (Builder $query) => $query
-                ->where('notification_status', Participant::ENABLED)->whereNotNull('messenger_id')->whereNull('chat_revoked_at')))
+                ->where('notification_status', Participant::ENABLED)->whereNotNull('messenger_id')->whereNull('chat_revoked_at')
+                ->where(fn (Builder $chat) => $chat->whereNotNull('last_inbound_at')->orWhereNotNull('chat_allowed_at'))))
             ->update(['status' => 'pending', 'next_attempt_at' => now('UTC'), 'last_error' => null]);
 
         RegistrationDelivery::query()->where('status', 'skipped')->where('type', RegistrationDelivery::CONFIRMATION)
@@ -166,9 +191,7 @@ class DeliverRegistrations
 
             return;
         }
-        if ($participant === null
-            || ($registration->team !== null && ! $registration->team->hasParticipant($participant))
-            || ($registration->team === null && $registration->participant_id !== $participant->id)) {
+        if ($participant === null || ! $registration->messageRecipients()->contains('id', $participant->id)) {
             $this->finish($delivery, 'skipped', 'audience_changed');
 
             return;
@@ -177,20 +200,26 @@ class DeliverRegistrations
         if ($delivery->type === RegistrationDelivery::REMINDER) {
             $due = $scenario->scheduledAt($game, $registration);
             if ($due === null || $delivery->event_key !== $this->eventKey($registration, $scenario, $participant)
-                || ! $this->inReminderWindow($registration, $scenario, $due)) {
+                || ! $this->reminderApplies($registration, $scenario, $due)) {
                 $this->finish($delivery, 'skipped', 'event_changed');
+
+                return;
+            }
+            if (now('UTC')->lt($due)) {
+                $delivery->forceFill(['scheduled_for' => $due, 'message_text' => null])->save();
+                $this->finish($delivery, 'pending', null, (int) now('UTC')->diffInSeconds($due));
 
                 return;
             }
         }
 
-        if ($participant->notification_status !== Participant::ENABLED || $participant->messenger_id === null || $participant->chat_revoked_at !== null) {
+        if (! $participant->canReceiveGameMessages()) {
             $this->finish($delivery, 'blocked', 'channel_not_enabled');
 
             return;
         }
 
-        $body = $delivery->message_text ?? $scenario->renderMessage($game, $registration->team_name, $registration);
+        $body = $scenario->renderMessage($game, $registration->team_name, $registration);
         $delivery->forceFill(['message_text' => $body])->save();
         ['status' => $status, 'reason' => $reason, 'delay' => $delay] = $this->messenger->send($participant, $delivery, $body);
 
@@ -199,7 +228,9 @@ class DeliverRegistrations
                 ->where('notification_status', Participant::ENABLED)
                 ->where('notification_status_at', $participant->getRawOriginal('notification_status_at'))
                 ->where('messenger_id', $participant->messenger_id)
-                ->update(['notification_status' => Participant::REVOKED, 'notification_status_at' => now(), 'chat_revoked_at' => now()]);
+                ->where('chat_allowed_at', $participant->getRawOriginal('chat_allowed_at'))
+                ->where('last_inbound_at', $participant->getRawOriginal('last_inbound_at'))
+                ->update(['chat_revoked_at' => now('UTC')]);
         }
 
         if ($status === 'pending' && $delivery->attempts >= self::MAX_ATTEMPTS && ! str_ends_with((string) $reason, '_configuration')) {
