@@ -15,6 +15,7 @@ use App\Support\RussianPhone;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 
 class PlayerAccountController
 {
@@ -85,6 +86,39 @@ class PlayerAccountController
         return $game?->isOpenForRegistration()
             ? redirect()->route('games.show', ['game' => $game, 'team' => $team->id])
             : redirect()->route('play.account', ['section' => 'teams'])->with('play_status', 'Команда создана.');
+    }
+
+    public function renameTeam(Request $request, int $team, CaptainTeams $teams): RedirectResponse
+    {
+        $participant = $request->user('participant');
+        if (! $participant instanceof Participant) {
+            return redirect()->route('play.login');
+        }
+
+        $rawName = $request->input('rename_name');
+        $validator = Validator::make(
+            ['rename_name' => is_string($rawName) ? Team::cleanName($rawName) : $rawName],
+            ['rename_name' => 'required|string|max:255'],
+            [
+                'rename_name.required' => 'Введите название команды.',
+                'rename_name.string' => 'Введите название команды текстом.',
+                'rename_name.max' => 'Название команды должно быть не длиннее 255 символов.',
+            ],
+        );
+        $target = redirect()->route('play.account', ['section' => 'teams', 'game' => $request->integer('game_id') ?: null])
+            ->withFragment('my-team-'.$team);
+
+        if ($validator->fails()) {
+            return $target->withInput()->with('team_rename_error', ['team' => $team, 'message' => $validator->errors()->first('rename_name')]);
+        }
+
+        try {
+            $teams->rename($participant, $team, $validator->validated()['rename_name']);
+        } catch (TeamNameTaken $error) {
+            return $target->withInput()->with('team_rename_error', ['team' => $team, 'message' => $error->getMessage()]);
+        }
+
+        return $target->with('play_status', 'Название команды сохранено.');
     }
 
     public function requestTeamDeletion(Request $request, int $team, CaptainTeams $teams): RedirectResponse

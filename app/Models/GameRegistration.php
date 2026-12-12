@@ -16,7 +16,7 @@ class GameRegistration extends Model
 
     protected $fillable = ['participant_id', 'team_id', 'team_name', 'players_count', 'captain_name', 'captain_phone', 'comment'];
 
-    protected $casts = ['cancelled_at' => 'datetime', 'registered_at' => 'datetime'];
+    protected $casts = ['cancelled_at' => 'datetime', 'registered_at' => 'datetime', 'previous_team_names' => 'array'];
 
     /** @return BelongsTo<Team, $this> */
     public function team(): BelongsTo
@@ -46,6 +46,14 @@ class GameRegistration extends Model
     public function canManage(Participant $participant): bool
     {
         return $this->participant_id === $participant->id || $this->team?->captain_participant_id === $participant->id;
+    }
+
+    public function matchesReportedTeamName(string $name): bool
+    {
+        $key = Team::nameKey($name);
+
+        return collect([$this->team_name, ...($this->previous_team_names ?? [])])
+            ->contains(fn (string $registeredName): bool => Team::nameKey($registeredName) === $key);
     }
 
     /** @return Collection<int, Participant> */

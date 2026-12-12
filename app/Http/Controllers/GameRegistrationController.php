@@ -124,6 +124,7 @@ class GameRegistrationController
 
             $registration->fill($data + ['team_name' => $team->current_name, 'captain_phone' => $phone, 'comment' => null])->forceFill([
                 'cancelled_at' => null,
+                'previous_team_names' => null,
                 'registered_at' => now('UTC'),
                 'revision' => $registration->exists ? $registration->revision + 1 : 1,
             ])->save();

@@ -317,6 +317,34 @@ test('statisticsSubmitted finds a team by Ruda team id on later games and is ide
     expect($team->fresh()->current_name)->toBe('Альфа 2.0');
 });
 
+test('statisticsSubmitted can match the pre-rename name from a website registration', function () {
+    $this->travelTo(now('UTC')->setDate(2026, 10, 9)->setTime(8, 0));
+    $game = registrationGame([
+        'ruda_event_day_id' => RUDA_DAY_1,
+        'name' => 'Классическая #120',
+        'played_at' => '2026-10-10 19:00:00',
+    ]);
+    $captain = Participant::create(['provider' => 'telegram', 'provider_subject' => 'report-name-change']);
+    $team = $captain->teams()->create(['current_name' => 'Альфа']);
+    $registration = $game->websiteRegistrations()->create([
+        'team_id' => $team->id, 'team_name' => 'Альфа', 'participant_id' => $captain->id,
+        'players_count' => 6, 'captain_name' => 'Анна', 'captain_phone' => '79011234567',
+    ]);
+    $this->actingAs($captain, 'participant')->patch(route('play.teams.rename', $team), ['rename_name' => 'Бета'])->assertRedirect();
+    $this->travelTo(now('UTC')->setDate(2026, 10, 10)->setTime(16, 0));
+
+    rudaPost('statisticsSubmitted', rudaStatistics([
+        ['teamId' => null, 'name' => 'Альфа', 'actualPlayerCount' => 6, 'revenue' => 3000],
+    ]))->assertNoContent();
+
+    $row = $game->participations()->sole();
+    expect($row->team_id)->toBe($team->id)
+        ->and($row->team_name_at_time)->toBe('Альфа')
+        ->and($row->website_registration_id)->toBe($registration->id)
+        ->and($registration->fresh()->team_name)->toBe('Бета')
+        ->and($team->fresh()->current_name)->toBe('Бета');
+});
+
 test('statisticsSubmitted falls back to an unambiguous team name when there is no registration', function () {
     $known = Team::create(['phone' => '79001112233', 'current_name' => 'Вафли']);
     $renamed = Team::create(['phone' => '79001112244', 'current_name' => 'Новое имя']);

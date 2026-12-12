@@ -28,7 +28,7 @@ class AttendanceReport
             foreach ($rows->where('registration_match_manual', false) as $row) {
                 $byId = $registrations->where('team_id', $row->team_id);
                 $candidates = $byId->isNotEmpty() ? $byId : $registrations->filter(
-                    fn ($registration) => $this->name($registration->team_name) === $this->name($row->team_name_at_time)
+                    fn ($registration) => $registration->matchesReportedTeamName($row->team_name_at_time)
                 );
                 if ($candidates->count() === 1 && ! in_array($candidates->first()->id, $reserved, true)) {
                     $matches[$row->id] = $candidates->first()->id;
@@ -73,10 +73,5 @@ class AttendanceReport
                 'registration_match_manual' => true,
             ])->save();
         }, attempts: 3);
-    }
-
-    private function name(?string $name): string
-    {
-        return mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', (string) $name)));
     }
 }

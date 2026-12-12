@@ -41,6 +41,8 @@ if (app()->isLocal()) {
 }
 Route::post('/play/profile', [PlayerAccountController::class, 'profile'])->middleware('throttle:15,1')->name('play.profile');
 Route::post('/play/teams', [PlayerAccountController::class, 'createTeam'])->middleware('throttle:15,1')->name('play.teams.store');
+Route::patch('/play/teams/{team}', [PlayerAccountController::class, 'renameTeam'])
+    ->whereNumber('team')->middleware('throttle:15,1')->name('play.teams.rename');
 Route::post('/play/teams/{team}/deletion-request', [PlayerAccountController::class, 'requestTeamDeletion'])
     ->whereNumber('team')->middleware('throttle:15,1')->name('play.teams.request-deletion');
 Route::middleware('throttle:15,1')->group(function () {

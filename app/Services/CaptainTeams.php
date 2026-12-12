@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\GameRegistration;
 use App\Models\Participant;
 use App\Models\Team;
 use App\Models\TeamDeletionRequest;
@@ -11,6 +12,34 @@ use Illuminate\Support\Facades\DB;
 
 class CaptainTeams
 {
+    public function rename(Participant $captain, int $teamId, string $name): void
+    {
+        DB::transaction(function () use ($captain, $teamId, $name): void {
+            $team = $captain->teams()->active()->lockForUpdate()->findOrFail($teamId);
+            if ($team->current_name === $name) {
+                return;
+            }
+
+            $team->update(['current_name' => $name]);
+
+            $registrations = GameRegistration::query()->whereBelongsTo($team)
+                ->whereHas('game', fn ($game) => $game->upcoming())
+                ->lockForUpdate()->get();
+
+            foreach ($registrations as $registration) {
+                if ($registration->team_name === $name) {
+                    continue;
+                }
+
+                $previousNames = [...($registration->previous_team_names ?? []), $registration->team_name];
+                $registration->forceFill([
+                    'team_name' => $name,
+                    'previous_team_names' => array_values(array_unique($previousNames)),
+                ])->save();
+            }
+        }, attempts: 3);
+    }
+
     public function requestDeletion(Participant $captain, int $teamId): bool
     {
         return DB::transaction(function () use ($captain, $teamId): bool {

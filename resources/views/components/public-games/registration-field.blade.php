@@ -1,9 +1,9 @@
-@props(['name', 'label', 'value' => '', 'required' => true, 'fieldId' => null, 'useOld' => true])
+@props(['name', 'label', 'value' => '', 'required' => true, 'fieldId' => null, 'useOld' => true, 'error' => null])
 
 @php
     $fieldId ??= 'registration-'.$name;
     $oldValue = $useOld ? old($name, $value) : $value;
-    $fieldError = $useOld ? $errors->first($name) : null;
+    $fieldError = $useOld ? ($error ?? $errors->first($name)) : null;
 @endphp
 
 <div>

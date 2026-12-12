@@ -171,7 +171,7 @@ class RudaWebhookService
                 $team = $this->resolveTeam($game, $teamName, $rudaTeamId, $result);
                 if ($team === null && $rudaTeamId === null) {
                     $candidates = $game->websiteRegistrations()->with('team')->whereNull('cancelled_at')->whereNotNull('team_id')->get()
-                        ->filter(fn ($registration) => mb_strtolower($registration->team_name) === mb_strtolower($teamName));
+                        ->filter(fn ($registration) => $registration->matchesReportedTeamName($teamName));
                     $team = $candidates->count() === 1 ? $candidates->first()->team : null;
                 }
 

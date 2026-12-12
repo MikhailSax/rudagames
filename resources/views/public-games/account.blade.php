@@ -102,6 +102,7 @@
                         @php
                             $deletion = $team->latestDeletionRequest;
                             $captain = $team->captain_participant_id === $participant->id;
+                            $renameError = session('team_rename_error.team') === $team->id ? session('team_rename_error.message') : null;
                         @endphp
                         <li id="my-team-{{ $team->id }}" class="flex scroll-mt-4 flex-wrap items-center justify-between gap-2 py-3 target:bg-violet-50">
                             <div class="min-w-0">
@@ -112,6 +113,27 @@
                                 @endif
                                 @if ($captain && $deletion?->decision === \App\Models\TeamDeletionRequest::DECLINED)
                                     <p class="mt-1 text-sm text-slate-600">Администратор отклонил удаление.</p>
+                                @endif
+                                @if ($captain)
+                                    <details class="mt-1" @if ($renameError) open @endif>
+                                        <summary class="w-fit cursor-pointer py-2 text-sm font-semibold text-violet-800 hover:underline"
+                                            aria-label="Переименовать команду {{ $team->current_name }}">Переименовать</summary>
+                                        <form method="POST" action="{{ route('play.teams.rename', $team) }}" class="mt-2 space-y-3">
+                                            @csrf
+                                            @method('PATCH')
+                                            @if ($returnGame)
+                                                <input type="hidden" name="game_id" value="{{ $returnGame->id }}">
+                                            @endif
+                                            <x-public-games.registration-field name="rename_name" label="Название команды"
+                                                :field-id="'rename-team-'.$team->id" :value="$team->current_name" :use-old="$renameError !== null"
+                                                :error="$renameError" maxlength="255" />
+                                            <div class="flex flex-wrap gap-2">
+                                                <button type="submit" class="min-h-11 rounded-lg bg-violet-700 px-4 font-semibold text-white hover:bg-violet-800">Сохранить</button>
+                                                <button type="button" class="min-h-11 rounded-lg border border-slate-300 px-4 font-semibold"
+                                                    onclick="this.form.reset(); this.closest('details').open = false; this.closest('details').querySelector('summary').focus()">Отмена</button>
+                                            </div>
+                                        </form>
+                                    </details>
                                 @endif
                             </div>
                             @if (! $captain)
