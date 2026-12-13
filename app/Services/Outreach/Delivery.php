@@ -28,21 +28,7 @@ class Delivery
 
                     return route('outreach.link', $token);
                 };
-                foreach ($payload['buttons'] as $r => $buttons) {
-                    foreach ($buttons as $b => $btn) {
-                        $payload['buttons'][$r][$b]['url'] = $track('Кнопка '.($r + 1).'.'.($b + 1), $btn['url']);
-                    }
-                }
-                foreach ($payload['entities'] as $i => $entity) {
-                    if (isset($entity['url'])) {
-                        $payload['entities'][$i]['url'] = $track('Ссылка '.($i + 1), $entity['url']);
-                    }
-                }
-                foreach (array_reverse($payload['visibleLinks'], true) as $index => $link) {
-                    $url = $track('Ссылка '.($index + 1), $link['url']);
-                    $payload['text'] = substr_replace($payload['text'], $url, $link['byte'], strlen($link['url']));
-                }
-                $item->update(['payload' => $payload]);
+                $item->update(['payload' => Tracking::apply($payload, $track)]);
             }
         }
     }

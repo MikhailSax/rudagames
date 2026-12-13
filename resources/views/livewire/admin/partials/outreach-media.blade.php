@@ -7,6 +7,7 @@
 @elseif($block['vkVideo'])
     <a class="underline" target="_blank" rel="noopener" href="https://vk.com/{{$block['vkVideo']}}">Видео VK · {{$block['vkVideo']}}</a>
 @endif
+<p class="whitespace-pre-wrap" x-init="window.outreachPreview($el,@js($block))">{{$block['text']}}</p>
 @foreach($block['buttons'] as $buttons)
     <div class="mt-1 flex flex-wrap gap-1">
     @foreach($buttons as $button)

@@ -107,6 +107,7 @@ test('outreach retries only definite failures, resumes sequence and tracks links
     expect(OutreachItem::count())->toBe(2);
 });
 test('outreach VK open_link and test chats are isolated from the main delivery', function () {
+    url()->forceRootUrl('https://quizuu.ru');
     $vk = Participant::forceCreate(['provider' => 'vk', 'provider_subject' => '2', 'messenger_id' => '22', 'name' => 'Анна', 'marketing_consent_at' => now(), 'chat_allowed_at' => now()]);
     config(['outreach.tests.'.$this->staff->id.'.vk' => ['id' => $vk->id, 'address' => '22']]);
     Http::fake(['*Allowed' => Http::response(['response' => ['is_allowed' => 1]]), '*messages.send' => Http::response(['response' => 123])]);

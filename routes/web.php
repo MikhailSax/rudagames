@@ -86,6 +86,7 @@ Route::get('/admin/analytics', AnalyticsDashboard::class)
 use App\Livewire\Admin\BulkOutreach;
 use App\Services\Outreach\Composer;
 use App\Services\Outreach\Media;
+use App\Services\Outreach\Tracking;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
@@ -173,9 +174,10 @@ require __DIR__.'/settings.php';
 Route::get('/r/{token}', function (string $token) {
     $query = DB::table('outreach_links')->where('token', $token);
     $link = $query->first();
-    abort_unless($link, 404);
-    $url = Composer::url($link->url);
-    if (request()->isMethod('GET') && ! preg_match('/bot|crawler|spider|preview|vkshare|facebookexternalhit/i', request()->userAgent() ?? '') && ! request()->headers->has('Purpose')) {
+    $destination = $link->url ?? Tracking::testDestination($token);
+    abort_unless($destination, 404);
+    $url = Composer::url($destination);
+    if ($link && request()->isMethod('GET') && ! preg_match('/bot|crawler|spider|preview|vkshare|facebookexternalhit/i', request()->userAgent() ?? '') && ! request()->headers->has('Purpose')) {
         $query->increment('hits');
     }
 

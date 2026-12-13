@@ -51,20 +51,31 @@ customElements.define('analytics-chart', AnalyticsChart);
 window.outreachEditor = (...args) => import('./outreach.js').then(module => module.mount(...args))
 window.outreachPreview = (el, { text, entities }) => {
     el.replaceChildren()
-    const points = [...new Set([0, text.length, ...entities.flatMap(e => [e.offset, e.offset + e.length])])].sort((a,b) => a-b)
-    for (let i=1; i<points.length; i++) {
-        let node = document.createTextNode(text.slice(points[i-1], points[i]))
-        for (const entity of entities.filter(e => e.offset <= points[i-1] && e.offset+e.length >= points[i])) {
-            const tag = document.createElement(({bold:'strong',italic:'em',underline:'u',strikethrough:'s',text_link:'a'})[entity.type])
-            if (entity.url) {
-                tag.href = entity.url
-                tag.className = 'underline text-blue-700'
-                tag.target = '_blank'
-                tag.rel = 'noopener'
-            }
-            tag.append(node)
-            node = tag
+    const stack = [{ el, end: text.length }]
+    let cursor = 0
+    const write = end => {
+        stack.at(-1).el.append(text.slice(cursor, end))
+        cursor = end
+    }
+    for (const entity of [...entities].sort((a, b) => a.offset - b.offset || b.length - a.length)) {
+        while (stack.length > 1 && stack.at(-1).end <= entity.offset) {
+            write(stack.at(-1).end)
+            stack.pop()
         }
-        el.append(node)
+        write(entity.offset)
+        const tag = document.createElement(({ bold: 'strong', italic: 'em', underline: 'u', strikethrough: 's', text_link: 'a' })[entity.type])
+        if (entity.url) {
+            tag.href = entity.url
+            tag.title = entity.url
+            tag.className = 'underline text-blue-700'
+            tag.target = '_blank'
+            tag.rel = 'noopener'
+        }
+        stack.at(-1).el.append(tag)
+        stack.push({ el: tag, end: entity.offset + entity.length })
+    }
+    while (stack.length) {
+        write(stack.at(-1).end)
+        stack.pop()
     }
 }

@@ -47,15 +47,26 @@ class Composer
 
     public static function url(string $url): string
     {
-        $path = rawurldecode(rawurldecode(parse_url($url, PHP_URL_PATH) ?: '/'));
-        if (! filter_var($url, FILTER_VALIDATE_URL) || ! in_array(parse_url($url, PHP_URL_SCHEME), ['http', 'https'], true) || parse_url($url, PHP_URL_USER) !== null || preg_match('~(?:^|/)admin(?:/|$)|[\\\\\x00-\x1f]~i', $path) || strlen($url) > 2048) {
+        $parts = parse_url($url);
+        $host = strtolower(rtrim(trim($parts['host'] ?? '', '[]'), '.'));
+        $path = rawurldecode(rawurldecode($parts['path'] ?? '/'));
+        $isIp = filter_var($host, FILTER_VALIDATE_IP);
+        if (! filter_var($url, FILTER_VALIDATE_URL)
+            || ! in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], true)
+            || isset($parts['user'])
+            || preg_match('~[\\\\\x00-\x20]~', $url)
+            || preg_match('~(?:^|/)admin(?:/|$)|[\\\\\x00-\x1f]~i', $path)
+            || strlen($url) > 2048
+            || ($isIp
+                ? (! filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE) || preg_match('/^(?:ff|::ffff:)/i', $host) || (int) $host >= 224 && ! str_contains($host, ':'))
+                : (! str_contains($host, '.') || preg_match('/(?:^|\.)(?:localhost|local|internal|intranet|lan|home|test|invalid|example|0x[0-9a-f]+|[0-9]+)$/i', $host)))) {
             throw new InvalidArgumentException('Нужна публичная ссылка HTTP(S)');
         }
 
         return $url;
     }
 
-    private static function length(string $s): int
+    public static function length(string $s): int
     {
         return strlen(mb_convert_encoding($s, 'UTF-16LE', 'UTF-8')) / 2;
     }
@@ -71,7 +82,136 @@ class Composer
         }, $text);
     }
 
-    public static function prepare(array $form, string $ch, array $vars, array $games): array
+    private static function runs(array $doc, array $vars): iterable
+    {
+        foreach ($doc['content'] ?? [] as $index => $paragraph) {
+            if ($paragraph['type'] !== 'paragraph') {
+                throw new InvalidArgumentException('Поддерживаются только абзацы');
+            }
+            if ($index) {
+                yield ["\n", []];
+            }
+            foreach ($paragraph['content'] ?? [] as $node) {
+                if ($node['type'] === 'hardBreak') {
+                    yield ["\n", []];
+
+                    continue;
+                }
+                if ($node['type'] !== 'text') {
+                    throw new InvalidArgumentException('Неизвестный элемент текста');
+                }
+                $marks = [];
+                foreach ($node['marks'] ?? [] as $mark) {
+                    $kind = match ($mark['type']) {
+                        'bold', 'italic', 'underline' => $mark['type'],
+                        'strike' => 'strikethrough',
+                        'link' => 'text_link',
+                        MarkdownWarnings::LITERAL => null,
+                        default => throw new InvalidArgumentException('Неизвестное оформление'),
+                    };
+                    if ($kind === 'text_link') {
+                        if (isset($marks[$kind])) {
+                            throw new InvalidArgumentException('Вложенные ссылки недопустимы');
+                        }
+                        $marks[$kind] = ['type' => $kind, 'url' => self::url($mark['attrs']['href'] ?? '')];
+                    } elseif ($kind !== null) {
+                        $marks[$kind] = ['type' => $kind];
+                    }
+                }
+                yield [self::replace($node['text'], $vars), $marks];
+            }
+        }
+    }
+
+    private static function formatEntities(array $entities): array
+    {
+        if (count($entities) > 100) {
+            return $entities;
+        }
+        // Telegram allows nesting but rejects crossing ranges. Preserve complete links
+        // and split a lower-priority style only at a boundary it crosses.
+        $priority = array_flip(['text_link', 'bold', 'italic', 'underline', 'strikethrough']);
+        usort($entities, fn ($a, $b) => $priority[$a['type']] <=> $priority[$b['type']]);
+        $result = [];
+        foreach ($entities as $entity) {
+            $start = $entity['offset'];
+            $end = $start + $entity['length'];
+            $points = [$start, $end];
+            foreach ($result as $earlier) {
+                $left = $earlier['offset'];
+                $right = $left + $earlier['length'];
+                if ($start < $left && $left < $end && $end < $right) {
+                    $points[] = $left;
+                } elseif ($left < $start && $start < $right && $right < $end) {
+                    $points[] = $right;
+                }
+            }
+            $points = array_values(array_unique($points));
+            sort($points);
+            foreach (array_slice($points, 1) as $index => $point) {
+                $result[] = array_replace($entity, ['offset' => $points[$index], 'length' => $point - $points[$index]]);
+            }
+        }
+        usort($result, fn ($a, $b) => [$a['offset'], -$a['length'], -$priority[$a['type']]] <=> [$b['offset'], -$b['length'], -$priority[$b['type']]]);
+
+        return $result;
+    }
+
+    private static function message(array $form, array $doc, string $ch, array $vars, bool $preview): array
+    {
+        $text = '';
+        $entities = [];
+        $visibleLinks = [];
+        $active = [];
+        $starts = [];
+        $offset = 0;
+        $vkUrl = null;
+        $appendVkUrl = function () use (&$text, &$visibleLinks, &$vkUrl) {
+            if ($vkUrl !== null) {
+                $text .= ' (';
+                $visibleLinks[] = ['byte' => strlen($text), 'url' => $vkUrl];
+                $text .= $vkUrl.')';
+            }
+        };
+        $changeEntities = function (array $next) use (&$active, &$starts, &$entities, &$offset) {
+            foreach ($active as $type => $entity) {
+                if (($next[$type] ?? null) === $entity) {
+                    continue;
+                }
+                if ($offset > $starts[$type]) {
+                    $entities[] = $entity + ['offset' => $starts[$type], 'length' => $offset - $starts[$type]];
+                }
+                unset($starts[$type]);
+            }
+            foreach ($next as $type => $entity) {
+                $starts[$type] ??= $offset;
+            }
+            $active = $next;
+        };
+
+        foreach (self::runs($doc, $vars) as [$part, $marks]) {
+            if ($ch === 'vk') {
+                if ($marks && ! $preview && empty($form['plainVk'])) {
+                    throw new InvalidArgumentException('Подтвердите обычный текст VK с видимыми ссылками или измените версию');
+                }
+                $url = $marks['text_link']['url'] ?? null;
+                if ($url !== $vkUrl) {
+                    $appendVkUrl();
+                    $vkUrl = $url;
+                }
+            } else {
+                $changeEntities($marks);
+            }
+            $text .= $part;
+            $offset += self::length($part);
+        }
+        $appendVkUrl();
+        $changeEntities([]);
+
+        return [$text, self::formatEntities($entities), $visibleLinks];
+    }
+
+    public static function prepare(array $form, string $ch, array $vars, array $games, bool $preview = false): array
     {
         $vars += ($games[$form['gameId'] ?? ''] ?? []);
         $blocks = self::blocks($form, $ch);
@@ -82,10 +222,7 @@ class Composer
         [$textLimit,$captionLimit,$rows,$cols,$labelLimit] = self::LIMITS[$ch];
         foreach ($blocks as $i => $b) {
             try {
-                $text = '';
-                $entities = [];
                 $buttons = [];
-                $visibleLinks = [];
                 $type = $b['type'];
                 $vkVideo = null;
                 if ($type === 'video' && $ch === 'telegram' && isset($b['start'],$b['end']) && ((float) $b['start'] !== (float) ($b['appliedStart'] ?? 0) || (float) $b['end'] !== (float) ($b['appliedEnd'] ?? $b['duration']))) {
@@ -100,48 +237,7 @@ class Composer
                 } else {
                     $file = $type === 'text' ? null : Media::check($b['file'] ?? '', $type);
                 }
-                foreach ($b['doc']['content'] ?? [] as $j => $p) {
-                    if ($p['type'] !== 'paragraph') {
-                        throw new InvalidArgumentException('Поддерживаются только абзацы');
-                    }
-                    if ($j) {
-                        $text .= "\n";
-                    }
-                    foreach ($p['content'] ?? [] as $node) {
-                        if ($node['type'] === 'hardBreak') {
-                            $text .= "\n";
-
-                            continue;
-                        }
-                        if ($node['type'] !== 'text') {
-                            throw new InvalidArgumentException('Неизвестный элемент текста');
-                        }
-                        $part = self::replace($node['text'], $vars);
-                        $offset = self::length($text);
-                        $text .= $part;
-                        foreach ($node['marks'] ?? [] as $mark) {
-                            $kind = match ($mark['type']) {
-                                'bold','italic','underline' => $mark['type'],'strike' => 'strikethrough','link' => 'text_link',default => throw new InvalidArgumentException('Неизвестное оформление')
-                            };
-                            $entity = ['type' => $kind, 'offset' => $offset, 'length' => self::length($part)];
-                            if ($kind === 'text_link') {
-                                $entity['url'] = self::url($mark['attrs']['href'] ?? '');
-                            }
-                            if ($ch === 'vk') {
-                                if (empty($form['plainVk'])) {
-                                    throw new InvalidArgumentException('Подтвердите обычный текст VK с видимыми ссылками или измените версию');
-                                }
-                                if (isset($entity['url'])) {
-                                    $text .= ' (';
-                                    $visibleLinks[] = ['byte' => strlen($text), 'url' => $entity['url']];
-                                    $text .= $entity['url'].')';
-                                }
-                            } else {
-                                $entities[] = $entity;
-                            }
-                        }
-                    }
-                }
+                [$text, $entities, $visibleLinks] = self::message($form, $b['doc'], $ch, $vars, $preview);
                 if ($type === 'text' && trim($text) === '') {
                     throw new InvalidArgumentException('Введите текст');
                 }
@@ -186,11 +282,13 @@ class Composer
             $size = self::length($block['text']);
             if ($form['tracking'] ?? false) {
                 foreach ($block['visibleLinks'] as $link) {
-                    $size += max(0, self::length(route('outreach.link', str_repeat('a', 48))) - self::length($link['url']));
+                    $size += self::length(Tracking::placeholder()) - self::length($link['url']);
                 }
             }
-            if ($size > ($block['type'] !== 'text' ? $captionLimit : $textLimit) || count($block['entities']) > 100) {
-                throw new InvalidArgumentException($ch.' · сообщение '.($i + 1).' · разделите на несколько блоков');
+            $limit = $block['type'] === 'text' ? $textLimit : $captionLimit;
+            if ($size > $limit || count($block['entities']) > 100) {
+                $reason = $size > $limit ? 'длина '.$size.' при лимите '.$limit : 'диапазонов оформления '.count($block['entities']).' при лимите 100';
+                throw new InvalidArgumentException($ch.' · сообщение '.($i + 1).' · '.$reason.'. Разделите на несколько блоков.');
             }
         }
 

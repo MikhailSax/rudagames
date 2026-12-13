@@ -9,7 +9,9 @@ use App\Models\Participant;
 use App\Services\Outreach\Audience;
 use App\Services\Outreach\Composer;
 use App\Services\Outreach\Delivery;
+use App\Services\Outreach\MarkdownWarnings;
 use App\Services\Outreach\Media;
+use App\Services\Outreach\Tracking;
 use App\Services\RegistrationNotifications\Messenger;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -123,6 +125,13 @@ trait CampaignEditor
         $this->step = $step;
         $this->confirmation = null;
         $this->notice = '';
+    }
+
+    public function editPreview(string $channel): void
+    {
+        abort_unless(in_array($channel, Composer::channels($this->form()), true), 422);
+        $this->go(2);
+        $this->version = isset($this->versions[$channel]) ? $channel : 'common';
     }
 
     public function listing(): void
@@ -325,8 +334,9 @@ trait CampaignEditor
             'versions.*.*.doc.content.*.content.*.type' => 'required|in:text,hardBreak',
             'versions.*.*.doc.content.*.content.*.text' => 'sometimes|string|max:20000',
             'versions.*.*.doc.content.*.content.*.marks' => 'sometimes|array',
-            'versions.*.*.doc.content.*.content.*.marks.*.type' => 'required|in:link,bold,italic,underline,strike',
+            'versions.*.*.doc.content.*.content.*.marks.*.type' => 'required|in:link,bold,italic,underline,strike,'.MarkdownWarnings::LITERAL,
             'versions.*.*.doc.content.*.content.*.marks.*.attrs.href' => 'sometimes|nullable|string|max:2048',
+            'versions.*.*.doc.content.*.content.*.marks.*.attrs.confirmed' => 'sometimes|boolean',
             'versions.*.*.original' => 'sometimes|string',
             'versions.*.*.buttons' => 'present|array|max:64',
             'versions.*.*.buttons.*.row' => 'present|nullable|integer',
@@ -336,6 +346,19 @@ trait CampaignEditor
             'versions.*.*.vkVideo' => 'nullable|string',
             'choices.*' => 'nullable|integer',
         ]);
+        foreach ($this->versions as $version => $blocks) {
+            foreach ($blocks as $index => $block) {
+                foreach (data_get($block, 'doc.content.*.content.*.marks.*', []) as $mark) {
+                    if ($mark['type'] === 'link') {
+                        try {
+                            Composer::url($mark['attrs']['href'] ?? '');
+                        } catch (InvalidArgumentException $e) {
+                            throw new InvalidArgumentException($version.' · сообщение '.($index + 1).' · '.$e->getMessage());
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private function lockedRecord(array $allowed): Campaign
@@ -544,15 +567,32 @@ trait CampaignEditor
     public function previews(): array
     {
         $result = [];
-        foreach (Composer::channels($this->form()) as $ch) {
+        $form = $this->form();
+        $vars = $this->sampleVariables();
+        foreach (Composer::channels($form) as $ch) {
             try {
-                $result[$ch] = Composer::prepare($this->form(), $ch, ($this->samples[$this->example] ?? $this->samples[''])[1], Composer::games($this->form()));
+                $blocks = Composer::prepare($form, $ch, $vars, Composer::games($form), preview: true);
+                $result[$ch] = array_map(fn ($block) => Tracking::preview($block, $this->tracking), $blocks);
             } catch (InvalidArgumentException $e) {
                 $result[$ch] = $e->getMessage();
             }
         }
 
         return $result;
+    }
+
+    private function sampleVariables(): array
+    {
+        return ($this->samples[$this->example] ?? $this->samples[''])[1];
+    }
+
+    #[Computed]
+    public function markdownWarnings(): array
+    {
+        $form = $this->form();
+
+        return collect(Composer::channels($form))
+            ->mapWithKeys(fn ($ch) => [$ch => MarkdownWarnings::forChannel($form, $ch)])->all();
     }
 
     #[Computed]
@@ -576,26 +616,32 @@ trait CampaignEditor
     public function testMessage(): void
     {
         abort_unless(in_array($this->step, [2, 3]), 403);
-        $this->validateForm();
-        $this->notice = '';
-        foreach ($this->testChats as $ch => $p) {
-            if ($this->testChannel && $this->testChannel !== $ch) {
-                continue;
+        $this->attempt(function () {
+            $this->validateForm();
+            $form = $this->form();
+            $games = Composer::games($form);
+            $vars = $this->sampleVariables();
+            $messages = [];
+            foreach ($this->testChats as $ch => $p) {
+                if ($this->testChannel && $this->testChannel !== $ch) {
+                    continue;
+                }
+                MarkdownWarnings::requireResolved($form, $ch);
+                $messages[$ch] = Composer::prepare($form, $ch, $vars, $games);
             }
-            $blocks = $this->previews[$ch];
-            if (is_string($blocks)) {
-                $this->addError('campaign', $blocks);
-
-                continue;
-            }
-            foreach ($blocks as $block) {
-                $result = app(Messenger::class)->campaign($p, (string) Str::uuid(), $block);
-                $this->notice .= $ch.' · '.OutreachItem::LABELS[$result['status']].' '.($result['reason'] ?? '').' ';
-                if ($result['status'] !== 'sent') {
-                    break;
+            foreach ($messages as $ch => $blocks) {
+                foreach ($blocks as $block) {
+                    if ($this->tracking) {
+                        $block = Tracking::apply($block, fn ($slot, $url) => Tracking::testUrl($url));
+                    }
+                    $result = app(Messenger::class)->campaign($this->testChats[$ch], (string) Str::uuid(), $block);
+                    $this->notice .= $ch.' · '.OutreachItem::LABELS[$result['status']].' '.($result['reason'] ?? '').' ';
+                    if ($result['status'] !== 'sent') {
+                        break;
+                    }
                 }
             }
-        }
+        });
     }
 
     #[Computed]

@@ -62,8 +62,11 @@
             <div wire:ignore wire:key="editor-{{$b['id']}}-{{$i}}" x-data x-init="window.outreachEditor($el,$wire,'{{$field}}.doc',@js($b['doc']))">
                 <div class="flex flex-wrap gap-1" data-tools></div>
                 <div data-visual class="mt-2 rounded-lg border border-zinc-300 p-3"></div>
-                <textarea hidden data-markdown class="mt-2 min-h-36 w-full rounded-lg border p-3 font-mono"></textarea>
-                <small>**жирный** · *курсив* · ~~зачёркнутый~~ · &lt;u&gt;подчёркнутый&lt;/u&gt; · [текст](https://quizuu.ru/)</small>
+                <textarea hidden data-markdown aria-label="Исходный Markdown" class="mt-2 min-h-36 w-full rounded-lg border p-3 font-mono"></textarea>
+                <div data-markdown-status aria-live="polite" class="mt-2 text-sm text-green-700 dark:text-green-400 empty:hidden"></div>
+                <div data-markdown-warnings class="mt-2 space-y-1 text-sm text-amber-800 dark:text-amber-300 empty:hidden"></div>
+                <small class="block">**жирный** · *курсив* · ~~зачёркнутый~~ · &lt;u&gt;подчёркнутый&lt;/u&gt; · [текст](https://quizuu.ru/)</small>
+                <small class="block">Если оформление не вставилось, скопируйте исходник с символами Markdown. В ChatGPT можно попросить выдать анонс в блоке кода и нажать «Копировать код».</small>
             </div>
             <div class="flex flex-wrap gap-1">
                 @foreach(['player','team','captain','games_count','last_game','game','date','time','venue','price','registration_link'] as $var)
@@ -113,12 +116,18 @@
     @foreach($this->previews as $ch=>$blocks)
         <div x-show="$wire.step===3||messenger==='{{$ch}}'" class="min-w-0 space-y-2 rounded-3xl border-4 border-zinc-700 bg-sky-100 p-3 text-zinc-900">
             <strong>{{$ch==='vk'?'ВКонтакте':'Telegram'}} · {{is_array($blocks)?count($blocks):'Ошибка'}}</strong>
+            @if($this->markdownWarnings[$ch])
+                @foreach($this->markdownWarnings[$ch] as $warning)<p class="text-sm text-amber-900 wrap-anywhere">{{$warning}}</p>@endforeach
+                <flux:button size="sm" wire:click="editPreview('{{$ch}}')" x-on:click="preview=false">Исправить в редакторе</flux:button>
+            @endif
             @if(is_string($blocks))<p class="text-red-700">{{$blocks}}</p>
             @else
                 @foreach($blocks as $block)
                     <div class="rounded-xl bg-white p-3 wrap-anywhere" wire:key="preview-{{$ch}}-{{$loop->index}}-{{md5(json_encode($block))}}">
-                        <p class="whitespace-pre-wrap" x-init="window.outreachPreview($el,@js($block))">{{$block['text']}}</p>
                         @include('livewire.admin.partials.outreach-media')
+                        @if($block['tracking'])
+                            <p class="mt-2 text-xs text-zinc-700">При отправке эти ссылки и кнопки будут отслеживаться. В предпросмотре они открывают конечный адрес без учёта клика.</p>
+                        @endif
                     </div>
                 @endforeach
             @endif

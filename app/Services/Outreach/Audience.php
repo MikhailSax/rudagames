@@ -145,6 +145,7 @@ class Audience
             if (! app(Messenger::class)->configured(Provider::from($ch))) {
                 $errors[] = $ch.' · канал не настроен';
             }
+            array_push($errors, ...MarkdownWarnings::forChannel($form, $ch));
         }
         $games = Composer::games($form);
         hash_update($hash, json_encode($games));
@@ -170,7 +171,7 @@ class Audience
             $people[$person] = true;
             $series[$ch]++;
             $messages += count($blocks);
-            if ($save) {
+            if ($save && ! $errors) {
                 $save(['series' => (string) $key, 'label' => $label, 'person' => (string) $person, 'participant_id' => $p->id, 'team_id' => $t?->id, 'channel' => $ch, 'address' => $p->messenger_id], $blocks);
             }
         }
