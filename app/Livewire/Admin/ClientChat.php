@@ -3,6 +3,7 @@
 namespace App\Livewire\Admin;
 
 use App\Models\Game;
+use App\Models\OutreachItem;
 use App\Models\Participant;
 use App\Services\ClientCommunications\AfterGameMessages;
 use App\Services\ClientCommunications\ClientOutbox;
@@ -71,18 +72,19 @@ class ClientChat extends Component
     public function history()
     {
         $client = DB::table('client_messages')->where('participant_id', $this->contactId)
-            ->selectRaw('id, kind, body, photos, status, game_id, COALESCE(sent_at, occurred_at) AS message_time');
+            ->selectRaw('id, kind, body, photos, outreach_item_id, status, game_id, COALESCE(sent_at, occurred_at) AS message_time');
         $registrations = DB::table('registration_deliveries')
             ->join('game_registrations', 'game_registrations.id', '=', 'registration_deliveries.registration_id')
             ->where(fn ($delivery) => $delivery->where('registration_deliveries.recipient_id', $this->contactId)
                 ->orWhere(fn ($legacy) => $legacy->whereNull('registration_deliveries.recipient_id')
                     ->where('game_registrations.participant_id', $this->contactId)))
-            ->selectRaw('registration_deliveries.id, type AS kind, message_text AS body, NULL AS photos, status, game_id, COALESCE(sent_at, registration_deliveries.created_at) AS message_time');
+            ->selectRaw('registration_deliveries.id, type AS kind, message_text AS body, NULL AS photos, NULL AS outreach_item_id, status, game_id, COALESCE(sent_at, registration_deliveries.created_at) AS message_time');
         $history = DB::query()->fromSub($client->unionAll($registrations), 'history')
             ->orderByDesc('message_time')->orderByDesc('id')->orderBy('kind')->simplePaginate(30, pageName: 'history');
         $games = Game::query()->whereKey($history->getCollection()->pluck('game_id')->filter()->unique()->values()->all())->pluck('name', 'id');
         $history->setCollection($history->getCollection()->reverse()->values()->map(function ($row) use ($games) {
             $row->photos = json_decode((string) $row->photos, true) ?? [];
+            $row->outreach = $row->outreach_item_id ? OutreachItem::find($row->outreach_item_id) : null;
             $row->game = $games[$row->game_id] ?? null;
 
             return $row;

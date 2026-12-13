@@ -147,10 +147,11 @@ it('previews game changes and rechecks the audience and service settings before 
     $finished->save();
     $applicantTeam = $applicant->teams()->create(['current_name' => 'Полярная']);
     $finished->teams()->attach([$team->id, $applicantTeam->id], ['team_name_at_time' => 'Команда', 'players_count' => 6]);
-    Livewire::test(BulkOutreach::class)->call('toggleGame', $finished->id)->call('selectAll')
-        ->set('messageText', 'Анонс новой игры')->call('send')->assertHasNoErrors();
-    expect(ClientMessage::where('kind', 'campaign')->sole()->participant_id)->toBe($captain->id);
+    Livewire::test(BulkOutreach::class)->call('createCampaign')->call('toggleGame', $finished->id)->call('selectAll')
+        ->set('channel', 'telegram')->set('versions.common.0.doc.content.0.content', [['type' => 'text', 'text' => 'Анонс новой игры']])
+        ->call('go', 3)->call('review')->call('confirmCampaign')->assertHasNoErrors();
     $this->artisan('clients:deliver')->assertSuccessful();
+    expect(ClientMessage::where('kind', 'campaign')->sole()->participant_id)->toBe($captain->id);
     Http::assertSentCount(2);
     Http::assertSent(fn (Request $request) => $request['chat_id'] === $applicant->messenger_id && str_contains($request['text'], 'Новое время'));
     Http::assertSent(fn (Request $request) => $request['chat_id'] === $captain->messenger_id && str_contains($request['text'], 'Анонс новой игры'));

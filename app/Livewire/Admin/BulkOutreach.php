@@ -2,17 +2,16 @@
 
 namespace App\Livewire\Admin;
 
-use App\Models\ClientMessage;
 use App\Models\Game;
 use App\Models\Product;
 use App\Models\Team;
 use App\Services\ClientCommunications\ClientOutbox;
+use App\Services\Outreach\Audience;
 use App\Support\LiteralSubstring;
 use App\Support\RussianPhone;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Pagination\Paginator;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
@@ -41,24 +40,28 @@ class BulkOutreach extends Component
 
     public string $channel = '';
 
-    public string $messageText = '';
+    use CampaignEditor;
 
     #[Locked]
     public array $selected = [];
 
-    #[Locked]
-    public string $campaign;
-
-    #[Locked]
-    public ?int $queuedCount = null;
-
-    public function mount(): void
-    {
-        $this->campaign = (string) Str::uuid();
-    }
-
     public function updated(string $property): void
     {
+        $this->confirmation = null;
+        if ($property === 'reportStatus') {
+            $this->resetPage('itemsPage');
+        }
+        if ($property === 'audience' || ($property === 'channel' && $this->audience !== 'teams')) {
+            $this->selected = $this->players = $this->exceptions = $this->choices = [];
+            $this->everyone = $this->audience === 'all';
+            $this->resetPage('peoplePage');
+        }
+        if ($property === 'search') {
+            $this->resetPage('peoplePage');
+        }
+        if (str_starts_with($property, 'filters') || $property === 'tab') {
+            $this->resetPage('campaignPage');
+        }
         if (in_array($property, ['lifecycleFilter', 'activityFilter', 'favoriteProductFilter', 'gameMatch'], true)) {
             $this->refreshSegment();
         }
@@ -95,9 +98,6 @@ class BulkOutreach extends Component
 
     public function toggleGame(int $gameId): void
     {
-        if ($this->queuedCount !== null) {
-            return;
-        }
 
         if (in_array($gameId, $this->selectedGameIds, true)) {
             $this->selectedGameIds = array_values(array_diff($this->selectedGameIds, [$gameId]));
@@ -166,9 +166,6 @@ class BulkOutreach extends Component
 
     public function toggle(int $id): void
     {
-        if ($this->queuedCount !== null) {
-            return;
-        }
         if (array_key_exists($id, $this->selected)) {
             unset($this->selected[$id]);
 
@@ -180,9 +177,6 @@ class BulkOutreach extends Component
 
     public function selectAll(): void
     {
-        if ($this->queuedCount !== null) {
-            return;
-        }
 
         $this->selected = [];
         $this->baseQuery()->chunkById(250, function ($teams): void {
@@ -195,52 +189,6 @@ class BulkOutreach extends Component
     public function clearSelection(): void
     {
         $this->selected = [];
-    }
-
-    public function send(): void
-    {
-        if ($this->queuedCount !== null) {
-            return;
-        }
-
-        $this->messageText = trim($this->messageText);
-        $this->validate(['messageText' => 'required|string|min:3|max:3000', 'channel' => 'in:,telegram,vk']);
-        if ($this->selectedCount === 0) {
-            $this->addError('selected', 'Выберите команды с доступными получателями.');
-
-            return;
-        }
-
-        $this->queuedCount = DB::transaction(function (): int {
-            $count = 0;
-            foreach ($this->selectedTeamBatches() as $teams) {
-                foreach ($teams as $team) {
-                    if (! $this->canSendTo($team)) {
-                        continue;
-                    }
-
-                    $body = strtr($this->messageText, ['{name}' => $team->current_name, '{team}' => $team->current_name]);
-                    if ($body === $this->messageText && ! str_contains($body, $team->current_name)) {
-                        $body = "«{$team->current_name}»\n".$body;
-                    }
-                    ClientMessage::firstOrCreate(
-                        ['event_key' => "campaign:{$this->campaign}:{$team->id}:{$team->captain_participant_id}"],
-                        ['participant_id' => $team->captain_participant_id, 'team_id' => $team->id,
-                            'staff_id' => auth('web')->id(), 'kind' => 'campaign', 'body' => $body,
-                            'occurred_at' => now('UTC'), 'next_attempt_at' => now('UTC')],
-                    );
-                    $count++;
-                }
-            }
-
-            return $count;
-        }, attempts: 3);
-    }
-
-    public function resetOutreach(): void
-    {
-        $this->reset(['messageText', 'queuedCount', 'selected']);
-        $this->campaign = (string) Str::uuid();
     }
 
     private function selectTeam(Team $team): void
@@ -268,27 +216,13 @@ class BulkOutreach extends Component
 
     private function baseQuery(): Builder
     {
-        $query = Team::query()->active()->with('captainParticipant')
-            ->when($this->lifecycleFilter !== '', fn (Builder $query) => $query->where('lifecycle_stage', $this->lifecycleFilter))
-            ->when($this->activityFilter !== '', fn (Builder $query) => $query->where('activity_status', $this->activityFilter))
-            ->when($this->favoriteProductFilter !== '', fn (Builder $query) => $query->where('favorite_product_id', $this->favoriteProductFilter));
-
-        if ($this->selectedGameIds === []) {
-            return $query;
-        }
-
-        $games = $this->pastGames()->whereKey($this->selectedGameIds)->select('id');
-        $attended = fn (Builder $participations) => $participations->whereIn('game_id', $games)->where('players_count', '>', 0);
-
-        return $this->gameMatch === 'all'
-            ? $query->whereHas('participations', $attended, '=', count($this->selectedGameIds))
-            : $query->whereHas('participations', $attended);
+        return Audience::teams($this->form());
     }
 
     /** @return Builder<Game> */
     private function pastGames(): Builder
     {
-        return Game::query()->past()->whereNull('cancelled_at');
+        return Game::query()->notDeleted()->past()->whereNull('cancelled_at');
     }
 
     private function refreshSegment(): void
@@ -300,6 +234,6 @@ class BulkOutreach extends Component
 
     public function render()
     {
-        return view('livewire.admin.bulk-outreach')->layoutData(['title' => 'Рассылка']);
+        return view('livewire.admin.bulk-outreach')->layoutData(['title' => 'Рассылки']);
     }
 }

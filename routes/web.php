@@ -84,6 +84,10 @@ Route::get('/admin/analytics', AnalyticsDashboard::class)
     ->name('admin.analytics');
 
 use App\Livewire\Admin\BulkOutreach;
+use App\Services\Outreach\Composer;
+use App\Services\Outreach\Media;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 Route::get('/admin/outreach', BulkOutreach::class)
     ->middleware('auth:web')
@@ -99,7 +103,13 @@ Route::middleware('auth:web')->group(function () {
     Route::get('/admin/clients/scenarios', MessageScenarios::class)->name('admin.message-scenarios');
     Route::get('/admin/clients/photos/{message}/{index}', ClientPhotoController::class)->whereNumber(['message', 'index'])
         ->name('admin.client-photo');
-    Route::redirect('/admin/drafts', '/admin/outreach');
+    Route::redirect('/admin/drafts', '/admin/outreach?tab=draft');
+    Route::get('/admin/outreach/media/{file}', function (string $file) {
+        $path = Media::path($file);
+        abort_unless(Storage::disk('local')->exists($path), 404);
+
+        return response()->file(Storage::disk('local')->path($path), ['X-Content-Type-Options' => 'nosniff', 'Cache-Control' => 'private, no-store']);
+    })->where('file', '[a-f0-9-]{36}\.(jpg|png|mp4)')->name('outreach.media');
 });
 
 Route::get('/admin/products', ProductsCrud::class)
@@ -159,3 +169,15 @@ Route::get('/admin/incomes', IncomesCrud::class)
     ->name('admin.incomes');
 
 require __DIR__.'/settings.php';
+
+Route::get('/r/{token}', function (string $token) {
+    $query = DB::table('outreach_links')->where('token', $token);
+    $link = $query->first();
+    abort_unless($link, 404);
+    $url = Composer::url($link->url);
+    if (request()->isMethod('GET') && ! preg_match('/bot|crawler|spider|preview|vkshare|facebookexternalhit/i', request()->userAgent() ?? '') && ! request()->headers->has('Purpose')) {
+        $query->increment('hits');
+    }
+
+    return redirect()->away($url)->withHeaders(['Referrer-Policy' => 'no-referrer', 'Cache-Control' => 'no-store']);
+})->where('token', '[a-f0-9]{48}')->name('outreach.link');

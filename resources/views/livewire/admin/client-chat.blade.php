@@ -42,6 +42,10 @@
                             @if ($item->game)
                                 <a class="font-semibold underline" href="{{ route('admin.games.show', $item->game_id) }}" wire:navigate>{{ $item->game }}</a>
                             @endif
+                            @if($item->outreach)
+                                {{ $item->outreach->channel }}
+                                @include('livewire.admin.partials.outreach-media',['block'=>$item->outreach->payload])
+                            @endif
                             @if ($item->body)
                                 <p class="mt-1 whitespace-pre-wrap wrap-break-word">{{ $item->body }}</p>
                             @endif

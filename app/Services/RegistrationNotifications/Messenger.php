@@ -23,6 +23,16 @@ class Messenger
         };
     }
 
+    public function campaign(Participant $participant, string $key, array $block): array
+    {
+        $recipient = (string) $participant->messenger_id;
+
+        return match ($participant->provider) {
+            Provider::Telegram => $this->telegram($recipient, $block['text'], $block['file'], $block),
+            Provider::VK => $this->vk($recipient, $key, $block['text'], $block['file'], $block),
+        };
+    }
+
     public function configured(Provider $provider): bool
     {
         return match ($provider) {
@@ -63,7 +73,7 @@ class Messenger
     }
 
     /** @return array{status: string, reason: string|null, delay: int} */
-    private function telegram(string $recipient, string $message, ?string $photo): array
+    private function telegram(string $recipient, string $message, ?string $photo, array $block = []): array
     {
         $token = $this->telegramToken();
         if ($token === null) {
@@ -71,20 +81,28 @@ class Messenger
         }
 
         try {
+            $extra = [];
+            if (! empty($block['buttons'])) {
+                $extra['reply_markup'] = ['inline_keyboard' => $block['buttons']];
+            }
+            if (! empty($block['entities'])) {
+                $extra[$photo ? 'caption_entities' : 'entities'] = $block['entities'];
+            }
             if ($photo !== null) {
                 $bytes = Storage::disk('local')->get($photo);
                 if ($bytes === null) {
                     return $this->result('failed', 'photo_missing');
                 }
-
-                $response = $this->http()->attach('photo', $bytes, basename($photo))
-                    ->post("https://api.telegram.org/bot{$token}/sendPhoto", ['chat_id' => $recipient, 'caption' => $message]);
+                $field = ($block['type'] ?? '') === 'video' ? 'video' : 'photo';
+                $method = $field === 'video' ? 'sendVideo' : 'sendPhoto';
+                $response = $this->http()->timeout(30)->attach($field, $bytes, basename($photo))
+                    ->post("https://api.telegram.org/bot{$token}/{$method}", ['chat_id' => $recipient, 'caption' => $message] + array_map('json_encode', $extra));
             } else {
                 $response = $this->http()->post("https://api.telegram.org/bot{$token}/sendMessage", [
                     'chat_id' => $recipient,
                     'text' => $message,
                     'link_preview_options' => ['is_disabled' => true],
-                ]);
+                ] + $extra);
             }
         } catch (ConnectionException) {
             // Telegram does not accept a per-message idempotency key.
@@ -92,7 +110,7 @@ class Messenger
         }
 
         if ($response->ok() && $response->json('ok') === true && is_int($response->json('result.message_id'))) {
-            return $this->result('sent');
+            return $this->result('sent') + ['external' => $response->json('result.message_id')];
         }
 
         $code = $response->json('error_code', $response->status());
@@ -114,7 +132,7 @@ class Messenger
     }
 
     /** @return array{status: string, reason: string|null, delay: int} */
-    private function vk(string $recipient, string $key, string $message, ?string $photo): array
+    private function vk(string $recipient, string $key, string $message, ?string $photo, array $block = []): array
     {
         $token = (string) config('services.participant_notifications.vk.group_token');
         $group = (string) config('services.participant_notifications.vk.group_id');
@@ -135,6 +153,13 @@ class Messenger
             }
 
             $attachment = [];
+            if (! empty($block['vkVideo'])) {
+                $attachment['attachment'] = $block['vkVideo'];
+            }
+            if (! empty($block['buttons'])) {
+                $rows = array_map(fn ($row) => array_map(fn ($button) => ['action' => ['type' => 'open_link', 'label' => $button['text'], 'link' => $button['url']]], $row), $block['buttons']);
+                $attachment['keyboard'] = json_encode(['inline' => true, 'buttons' => $rows], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            }
             if ($photo !== null) {
                 $uploaded = $this->vkPhoto($recipient, $photo, $credentials);
                 if ($uploaded === null) {
@@ -157,7 +182,7 @@ class Messenger
 
         $id = $response->json('response');
         if ($response->ok() && $response->json('error') === null && is_int($id) && $id > 0) {
-            return $this->result('sent');
+            return $this->result('sent') + ['external' => $id];
         }
 
         return $this->vkFailure($response->json('error.error_code', $response->status()));

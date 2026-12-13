@@ -38,6 +38,7 @@ class Game extends Model
     protected $casts = [
         'played_at' => 'datetime',
         'cancelled_at' => 'datetime',
+        'deleted_at' => 'datetime',
         'cost' => 'decimal:2',
         'actual_revenue' => 'decimal:2',
         'manual_revenue' => 'decimal:2',
@@ -165,6 +166,12 @@ class Game extends Model
     }
 
     /** @param Builder<Game> $query */
+    public function scopeNotDeleted(Builder $query): void
+    {
+        $query->whereNull('games.deleted_at');
+    }
+
+    /** @param Builder<Game> $query */
     public function scopeUpcoming(Builder $query): void
     {
         $query->where('played_at', '>', self::localNowForStorage());
@@ -183,7 +190,7 @@ class Game extends Model
 
     public function isOpenForRegistration(): bool
     {
-        return $this->cancelled_at === null && $this->isUpcoming();
+        return $this->deleted_at === null && $this->cancelled_at === null && $this->isUpcoming();
     }
 
     private static function localNowForStorage(): string

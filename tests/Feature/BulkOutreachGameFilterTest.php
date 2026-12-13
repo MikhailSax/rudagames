@@ -1,8 +1,8 @@
 <?php
 
 use App\Livewire\Admin\BulkOutreach;
-use App\Models\ClientMessage;
 use App\Models\Game;
+use App\Models\OutreachItem;
 use App\Models\Participant;
 use App\Models\Product;
 use App\Models\Team;
@@ -45,7 +45,7 @@ test('outreach combines selected games with team filters and queues one message 
     $attend($second, $onlySecond, 4);
     $attend($first, $absent, 0);
 
-    Livewire::actingAs(User::factory()->create())->test(BulkOutreach::class)
+    Livewire::actingAs(User::factory()->create())->test(BulkOutreach::class)->call('createCampaign')
         ->call('selectAll')
         ->set('gameSearch', 'гАрРи пОтТеР')
         ->assertSeeText('Первая площадка')->assertSeeText('Вторая площадка')
@@ -73,7 +73,8 @@ test('outreach combines selected games with team filters and queues one message 
         ->call('toggleGame', $second->id)->assertSet('selectedGameIds', [])->assertSeeText('Только заявка')
         ->call('toggleGame', $first->id)->call('toggleGame', $second->id)
         ->set('gameMatch', 'all')->call('selectAll')
-        ->set('messageText', 'Привет, {team}!')->call('send')->assertHasNoErrors()->assertSet('queuedCount', 1);
+        ->set('channel', 'telegram')->set('versions.common.0.doc.content.0.content', [['type' => 'text', 'text' => 'Привет, {team}!']])
+        ->call('go', 3)->call('review')->call('confirmCampaign')->assertHasNoErrors()->assertSet('step', 4);
 
-    expect(ClientMessage::where('kind', 'campaign')->pluck('team_id')->all())->toBe([$both->id]);
+    expect(OutreachItem::query()->pluck('team_id')->all())->toBe([$both->id]);
 });

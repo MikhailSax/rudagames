@@ -9,6 +9,9 @@
     "dependencies": {
         "@laravel/passkeys": "^0.2.0",
         "@tailwindcss/vite": "^4.1.11",
+        "@tiptap/core": "^3.35.2",
+        "@tiptap/markdown": "^3.35.2",
+        "@tiptap/starter-kit": "^3.35.2",
         "chart.js": "4.4.1",
         "concurrently": "^9.0.1",
         "laravel-vite-plugin": "^3.1",

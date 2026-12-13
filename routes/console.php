@@ -2,6 +2,7 @@
 
 use App\Services\ClientCommunications\AfterGameMessages;
 use App\Services\ClientCommunications\ClientOutbox;
+use App\Services\Outreach\Delivery;
 use App\Services\RegistrationNotifications\DeliverRegistrations;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -43,6 +44,7 @@ Schedule::command('registrations:deliver')->everyMinute()->withoutOverlapping(3)
 
 Artisan::command('clients:deliver', function (ClientOutbox $outbox, AfterGameMessages $afterGame): void {
     $outbox->run($afterGame);
+    app(Delivery::class)->run();
 })->purpose('Отправить сообщения клиентам');
 
 Schedule::command('clients:deliver')->everyMinute()->withoutOverlapping(3);

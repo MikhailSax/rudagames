@@ -1,153 +1,129 @@
-<div class="space-y-6">
+<div class="space-y-5" x-data="{dirty:false}" x-on:input="dirty=true" x-on:click.capture="if([1,2,3].includes($wire.step) && $event.target.closest('button[wire\\:click]'))dirty=true"  x-on:outreach-clean.window="dirty=false"
+    x-on:beforeunload.window="if(dirty && [1,2,3].includes($wire.step)) { $event.preventDefault(); $event.returnValue='' }"
+    x-on:livewire:navigate.document="if(dirty && [1,2,3].includes($wire.step) && !confirm('Выйти без сохранения? Для сохранения черновика нажмите Отмена.')) $event.preventDefault()">
+    @php
+        $states=\App\Models\Campaign::STATES;
+        $audiences=\App\Models\Campaign::AUDIENCES;
+        $channels=\App\Models\Campaign::CHANNELS;
+        $tz=config('games.timezone');
+    @endphp
     <div class="flex flex-wrap items-center justify-between gap-3">
-        <flux:heading size="xl">Рассылка анонсов и акций</flux:heading>
-        <flux:button as="a" :href="route('admin.games')" wire:navigate>Выбрать игру для сообщения участникам</flux:button>
+        <flux:heading size="xl">Рассылки</flux:heading>
+        @if($step===0)
+            <flux:button as="a" :href="route('admin.games')" wire:navigate>Сообщить участникам конкретной игры</flux:button>
+            <flux:button variant="primary" wire:click="createCampaign">+ Создать рассылку</flux:button>
+        @else
+            <flux:button x-on:click="if(!dirty || $wire.step===4 || confirm('Выйти без сохранения? Для сохранения нажмите Отмена.')) {dirty=false; $wire.listing()}">Все рассылки</flux:button>
+        @endif
     </div>
-
-    @if ($queuedCount !== null)
-        <flux:callout variant="success" icon="check-circle">
-            <flux:callout.heading>В очереди: {{ $queuedCount }}</flux:callout.heading>
-            <flux:callout.text>Результат отправки появится в диалоге каждого капитана.</flux:callout.text>
-            <x-slot name="actions"><flux:button wire:click="resetOutreach">Новая рассылка</flux:button></x-slot>
-        </flux:callout>
-    @else
-        <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <flux:select wire:model.live="lifecycleFilter" label="Стадия жизненного цикла">
-                <flux:select.option value="">Все стадии</flux:select.option>
-                @foreach (['новая', 'развивающаяся', 'постоянная', 'ядро сообщества'] as $stage)
-                    <flux:select.option value="{{ $stage }}">{{ mb_ucfirst($stage) }}</flux:select.option>
-                @endforeach
-            </flux:select>
-            <flux:select wire:model.live="activityFilter" label="Активность">
-                <flux:select.option value="">Все статусы</flux:select.option>
-                @foreach (['активная', 'остывающая', 'спящая', 'потерянная'] as $activity)
-                    <flux:select.option value="{{ $activity }}">{{ mb_ucfirst($activity) }}</flux:select.option>
-                @endforeach
-            </flux:select>
-            <flux:select wire:model.live="favoriteProductFilter" label="Любимый продукт">
-                <flux:select.option value="">Любой</flux:select.option>
-                @foreach ($this->products as $product)
-                    <flux:select.option value="{{ $product->id }}">{{ $product->name }}</flux:select.option>
-                @endforeach
-            </flux:select>
-            <flux:select wire:model.live="channel" label="Канал отправки">
-                <flux:select.option value="">ВКонтакте и Telegram</flux:select.option>
-                <flux:select.option value="vk">ВКонтакте</flux:select.option>
-                <flux:select.option value="telegram">Telegram</flux:select.option>
-            </flux:select>
+    @if($notice)<flux:callout color="blue">{{$notice}}</flux:callout>@endif
+    @foreach($errors->all() as $error)<p role="alert" class="text-red-600">{{$error}}</p>@endforeach
+    @if($step===0)
+        <div class="flex flex-wrap gap-2">
+            @foreach([''=>'Все рассылки','draft'=>'Черновики','scheduled'=>'Запланированные','sent'=>'Отправленные'] as $key=>$label)
+                <flux:button :variant="$tab===$key?'primary':'filled'" wire:click="$set('tab','{{$key}}')">{{$label}}</flux:button>
+            @endforeach
         </div>
-
-        <flux:card>
-            <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
-                <div class="space-y-2">
-                    <flux:input wire:model.live.debounce.300ms="gameSearch" icon="magnifying-glass" clearable
-                        label="Участвовали в играх" placeholder="Поиск по названию игры" autocomplete="off" />
-
-                    @if ($gameResults = $this->gameSearchResults)
-                        <ul aria-label="Результаты поиска игр"
-                            class="max-h-64 divide-y divide-zinc-200 overflow-y-auto rounded-lg border border-zinc-200 dark:divide-zinc-700 dark:border-zinc-700">
-                            @forelse ($gameResults as $game)
-                                @php($isGameSelected = in_array($game->id, $selectedGameIds, true))
-                                <li wire:key="game-result-{{ $game->id }}">
-                                    <button type="button" wire:click="toggleGame({{ $game->id }})"
-                                        aria-pressed="{{ $isGameSelected ? 'true' : 'false' }}"
-                                        class="flex w-full items-center justify-between gap-3 px-3 py-2 text-start hover:bg-zinc-100 aria-pressed:bg-zinc-100 dark:hover:bg-zinc-800 dark:aria-pressed:bg-zinc-800">
-                                        <span class="min-w-0">
-                                            <span class="block text-sm font-medium">{{ $game->name }}</span>
-                                            <span class="block text-xs text-zinc-600 dark:text-zinc-400">
-                                                {{ $game->played_at->format('d.m.Y H:i') }}
-                                                @if ($venue = $game->venueName()) · {{ $venue }} @endif
-                                            </span>
-                                        </span>
-                                        <flux:icon :icon="$isGameSelected ? 'check' : 'plus'" variant="mini" class="shrink-0" />
-                                    </button>
-                                </li>
-                            @empty
-                                <li class="px-3 py-2 text-sm text-zinc-600 dark:text-zinc-400">Игры не найдены.</li>
-                            @endforelse
-                        </ul>
-
-                        @if ($gameResults->hasPages())
-                            <div class="flex justify-between gap-2">
-                                <flux:button size="sm" wire:click="previousPage('gameSearchPage')" :disabled="$gameResults->onFirstPage()">Назад</flux:button>
-                                <flux:button size="sm" wire:click="nextPage('gameSearchPage')" :disabled="! $gameResults->hasMorePages()">Дальше</flux:button>
-                            </div>
-                        @endif
-                    @endif
-
-                    @if ($this->selectedGames->isNotEmpty())
-                        <ul aria-label="Выбранные игры" class="flex flex-wrap gap-2">
-                            @foreach ($this->selectedGames as $game)
-                                <li wire:key="selected-game-{{ $game->id }}" class="min-w-0 max-w-full">
-                                    <flux:badge size="sm" class="max-w-full gap-2 whitespace-normal!">
-                                        <span>{{ $game->name }} · {{ $game->played_at->format('d.m.Y H:i') }}</span>
-                                        <flux:badge.close wire:click="toggleGame({{ $game->id }})" class="shrink-0"
-                                            aria-label="Убрать игру {{ $game->name }}, {{ $game->played_at->format('d.m.Y H:i') }}" />
-                                    </flux:badge>
-                                </li>
-                            @endforeach
-                        </ul>
-                    @endif
+        <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            <flux:input label="Поиск по названию" wire:model.live.debounce.300ms="filters.title"/>
+            <flux:select label="Статус" wire:model.live="filters.status">
+                <option value="">Все</option>
+                @foreach($states as $s=>$label)<option value="{{$s}}">{{$label}}</option>@endforeach
+            </flux:select>
+            <flux:select label="Канал" wire:model.live="filters.channel">
+                <option value="">Все</option><option value="telegram">Telegram</option><option value="vk">ВКонтакте</option>
+            </flux:select>
+            <flux:input label="С даты" type="date" wire:model.live="filters.from"/>
+            <flux:input label="По дату" type="date" wire:model.live="filters.to"/>
+        </div>
+        <div class="divide-y divide-zinc-200 dark:divide-zinc-700">
+        @forelse($this->campaigns as $c)
+            <div class="flex flex-wrap items-center justify-between gap-3 py-4" wire:key="campaign-{{$c->id}}">
+                <div class="min-w-0 wrap-anywhere">
+                    <button class="font-semibold hover:underline" wire:click="openCampaign({{$c->id}})">{{$c->title}}</button>
+                    <flux:text>{{$c->creator?->name}} · {{$audiences[$c->audience]}} · {{$channels[$c->channel]}}</flux:text>
+                    <flux:text>{{$c->starts_at?'Запуск':'Изменено'}} {{($c->starts_at??$c->updated_at)->timezone($tz)->format('d.m.Y H:i')}} · Улан-Удэ</flux:text>
                 </div>
-
-                <flux:select wire:model.live="gameMatch" label="Отбор по выбранным играм" :disabled="$selectedGameIds === []">
-                    <flux:select.option value="any">Была хотя бы на одной</flux:select.option>
-                    <flux:select.option value="all">Была на каждой</flux:select.option>
+                <div><flux:badge>{{$states[$c->status]}}</flux:badge>
+                    @if($c->summary)<flux:text>Обработано {{$c->processed}} из {{$c->summary['messages']}} сообщений · ошибок {{$c->failures}}</flux:text>@endif
+                </div>
+                <flux:button wire:click="openCampaign({{$c->id}})">{{$c->status==='draft'?'Продолжить':'Открыть'}}</flux:button>
+            </div>
+        @empty
+            <flux:card>Здесь пока нет рассылок. Создайте первую рассылку или измените фильтры.</flux:card>
+        @endforelse
+        </div>
+        {{$this->campaigns->links()}}
+    @elseif($step===4)
+        @include('livewire.admin.partials.outreach-report')
+    @else
+        <div class="flex flex-wrap gap-2">
+            @foreach([1=>'Получатели',2=>'Конструктор сообщения',3=>'Проверка и отправка'] as $i=>$name)
+                <flux:button :variant="$step===$i?'primary':'filled'" wire:click="go({{$i}})">{{$i}}. {{$name}}</flux:button>
+            @endforeach
+        </div>
+        <flux:input label="Внутреннее название" wire:model.live.debounce.400ms="title" placeholder="Рассылка от {{now($tz)->format('d.m.Y H:i')}}"/>
+        @if($step===1)
+            <div class="grid gap-3 sm:grid-cols-2" x-on:change.capture="if(($wire.everyone || Object.keys($wire.selected).length || Object.keys($wire.players).length) && ($event.target.name==='audience'||$wire.audience!=='teams') && !confirm('Сменить условия и сбросить выбор?')) { $event.stopImmediatePropagation(); $event.target.value=$wire[$event.target.name] }">
+                <flux:select name="audience" label="Аудитория" wire:model.live="audience">
+                    @foreach($audiences as $k=>$label)<option value="{{$k}}">{{$label}}</option>@endforeach
+                </flux:select>
+                <flux:select name="channel" label="Канал" wire:model.live="channel">
+                    @foreach($channels as $k=>$label)<option value="{{$k}}">{{$label}}</option>@endforeach
                 </flux:select>
             </div>
-        </flux:card>
-
-        <flux:card class="space-y-4">
-            <div class="flex flex-wrap items-center gap-3">
-                <flux:button size="sm" wire:click="selectAll">Выбрать весь сегмент</flux:button>
-                <flux:button size="sm" wire:click="clearSelection">Снять выбор</flux:button>
-                <flux:text>Отмечено {{ count($selected) }} из {{ $this->segmentTeams->total() }} команд · Доступно для отправки в мессенджеры {{ $this->selectedCount }}</flux:text>
-            </div>
-
-            <div class="overflow-x-auto">
-                <table class="w-full text-left text-sm">
-                    <thead class="border-b border-zinc-300 dark:border-zinc-700"><tr>
-                        <th class="p-2"><span class="sr-only">Выбор</span></th><th class="p-2">Команда</th>
-                        <th class="p-2">Капитан</th><th class="p-2">Телефон</th>
-                        <th class="p-2">Канал</th><th class="p-2">Доступность в мессенджере</th>
-                    </tr></thead>
-                    <tbody class="divide-y divide-zinc-200 dark:divide-zinc-700">
-                        @forelse ($this->segmentTeams as $team)
-                            @php($reason = $this->reason($team))
-                            @php($phone = $this->phoneFor($team))
-                            @php($isSelected = array_key_exists($team->id, $selected))
-                            <tr wire:key="campaign-team-{{ $team->id }}">
-                                <td class="p-2"><input type="checkbox" aria-label="Выбрать {{ $team->current_name }}" wire:click="toggle({{ $team->id }})" @checked($isSelected) @disabled(! $isSelected && $phone === null && $reason !== null)></td>
-                                <td class="p-2 font-semibold">{{ $team->current_name }}</td>
-                                <td class="p-2">{{ $team->captainParticipant?->name ?? $team->captain_name ?? '—' }}</td>
-                                <td class="p-2 whitespace-nowrap">{{ $phone ?? '—' }}</td>
-                                <td class="p-2">{{ $team->captainParticipant?->provider->label() ?? '—' }}</td>
-                                <td class="p-2">{{ $reason ?? 'Доступен' }}</td>
-                            </tr>
-                        @empty
-                            <tr><td colspan="6" class="p-3">В этом сегменте нет команд.</td></tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </div>
-            {{ $this->segmentTeams->links() }}
-        </flux:card>
-    @endif
-
-    <div wire:key="outreach-phones-{{ sha1($this->selectedPhoneList) }}">
-        @include('livewire.admin.partials.copy-game-phones', [
-            'phones' => $this->selectedPhoneList,
-            'showWhenEmpty' => true,
-        ])
-    </div>
-
-    @if ($queuedCount === null)
-        <form wire:submit="send" class="space-y-3">
-            <flux:textarea wire:model="messageText" label="Текст сообщения" description="Подстановка {team} вставляет название команды." rows="4" maxlength="3000" />
-            @error('selected') <flux:text class="text-red-600">{{ $message }}</flux:text> @enderror
-            <flux:button type="submit" variant="primary" :disabled="$this->selectedCount === 0"
-                wire:loading.attr="disabled" wire:target="toggleGame,gameMatch,send"
-                wire:confirm="Поставить в очередь {{ $this->selectedCount }} сообщений?">Отправить выбранным · {{ $this->selectedCount }}</flux:button>
-        </form>
+            @if($audience==='teams')
+                @if($selected)<flux:text>Изменение условий сегмента и набора игр сбросит отметки.</flux:text>@endif
+                @include('livewire.admin.partials.outreach-teams')
+            @else
+                <flux:input label="Поиск по имени или телефону" wire:model.live.debounce.300ms="search"/>
+                <div class="flex flex-wrap gap-2">
+                    <flux:button wire:click="selectPlayers(true)">Выбрать весь сегмент</flux:button>
+                    <flux:button wire:click="selectPlayers(false)">Снять выбор</flux:button>
+                </div>
+                @foreach($this->accounts as $id=>[$p,$valid,$issues])
+                    <div class="flex flex-wrap items-center gap-3 border-b border-zinc-200 py-2" wire:key="person-{{$id}}">
+                        <input type="checkbox" aria-label="Выбрать игрока {{$id}}" wire:click="togglePerson({{$id}})" @checked($everyone?!isset($exceptions[$id]):isset($players[$id]))>
+                        <div class="flex-1">{{$p?->name}} · {{$p?->phone}} · {{$p?->provider->label()}}
+                            <flux:text>{{$p?->marketingLabel()}} · {{$p?->hasAvailableMessengerChat()?'Чат доступен':'Нет чата'}} · {{implode(', ',$issues)}}</flux:text>
+                        </div>
+                        @if($valid->count()>1)
+                            <select class="max-w-full dark:bg-zinc-900" wire:model.live="choices.{{$id}}">
+                                <option value="">Автоматически</option>
+                                @foreach($valid as $a)<option value="{{$a->id}}">{{$a->provider->label()}} · {{$a->name}} #{{$a->id}}</option>@endforeach
+                            </select>
+                        @endif
+                    </div>
+                @endforeach
+                {{$this->people->links()}}
+                <flux:text>Отмечено {{ $this->rowCount }}</flux:text>
+            @endif
+        @else
+            @if($step===3)
+                @php($plan=$this->plan)
+                <flux:card class="space-y-3">
+                    <flux:heading>{{$audiences[$audience]}} · {{$channels[$channel]}}</flux:heading>
+                    @if(isset($plan['series']))
+                        <p>Отмечено {{$plan['count']}} · людей {{$plan['people']}} · серий {{array_sum($plan['series'])}} (Telegram {{$plan['series']['telegram']}}, VK {{$plan['series']['vk']}}) · сообщений {{$plan['messages']}}</p>
+                        @include('livewire.admin.partials.outreach-exclusions',['excluded'=>$plan['excluded']])
+                    @endif
+                    @foreach(array_slice($plan['errors'],0,50) as $error)<p class="text-red-600">{{$error}}</p>@endforeach
+                    <flux:input type="datetime-local" label="Начало · Улан-Удэ, UTC+8" description="Оставьте пустым для запуска сейчас" wire:model.live="start"/>
+                </flux:card>
+            @endif
+            @include('livewire.admin.partials.outreach-builder')
+        @endif
+        <div class="flex flex-wrap items-center gap-2 border-t border-zinc-200 pt-4">
+            @if($step>1)<flux:button wire:click="go({{$step-1}})">Назад</flux:button>@endif
+            <flux:button wire:click="saveDraft">Сохранить черновик</flux:button>
+            @if($recordId)<flux:button wire:click="changeState('delete')" wire:confirm="Удалить черновик?">Удалить</flux:button>@endif
+            @if($step<3)
+                <flux:button variant="primary" wire:click="go({{$step+1}})">Далее</flux:button>
+            @elseif(!$confirmation)
+                <flux:button variant="primary" wire:click="review" :disabled="count($plan['errors'])>0">{{$start?'Запланировать':'Отправить сейчас'}}</flux:button>
+            @else
+                <flux:button variant="danger" wire:click="confirmCampaign">Подтвердить · {{$confirmation['people']}} чел. · {{$confirmation['messages']}} сообщ. · {{$start?str_replace('T',' ',$start).' Улан-Удэ, UTC+8':'сейчас'}}</flux:button>
+            @endif
+        </div>
     @endif
 </div>

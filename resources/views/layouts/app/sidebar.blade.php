@@ -62,7 +62,7 @@
                 :expanded="request()->routeIs('admin.client-chat', 'admin.outreach', 'admin.message-scenarios', 'admin.feedback.*')"
             >
                 <flux:sidebar.item icon="chat-bubble-left-right" :href="route('admin.client-chat')" :current="request()->routeIs('admin.client-chat')" wire:navigate>Чат с клиентами</flux:sidebar.item>
-                <flux:sidebar.item icon="megaphone" :href="route('admin.outreach')" :current="request()->routeIs('admin.outreach')" wire:navigate>Рассылка</flux:sidebar.item>
+                <flux:sidebar.item icon="megaphone" :href="route('admin.outreach')" :current="request()->routeIs('admin.outreach')" wire:navigate>Рассылки</flux:sidebar.item>
                 <flux:sidebar.item icon="clock" :href="route('admin.message-scenarios')" :current="request()->routeIs('admin.message-scenarios')" wire:navigate>Автоматические сообщения</flux:sidebar.item>
                 <livewire:admin.feedback-indicator :current="request()->routeIs('admin.feedback.*')" />
             </flux:sidebar.group>

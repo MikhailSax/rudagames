@@ -2,6 +2,7 @@
 
 use App\Livewire\Admin\BulkOutreach;
 use App\Models\ClientMessage;
+use App\Models\OutreachItem;
 use App\Models\Participant;
 use App\Models\Team;
 use App\Models\User;
@@ -179,11 +180,12 @@ test('a bulk campaign keeps the selected teams across pages and sends separately
         Team::create(['current_name' => 'Запасная команда '.$index]);
     }
 
-    Livewire::actingAs(User::factory()->create())->test(BulkOutreach::class)
+    Livewire::actingAs(User::factory()->create())->test(BulkOutreach::class)->call('createCampaign')
         ->assertSee('Клиент не подписан на рассылку')
         ->call('selectAll')->call('setPage', 2)->call('toggle', $excluded->id)
-        ->set('messageText', 'Привет, {team}!')->call('send')->call('send')
-        ->assertHasNoErrors()->assertSet('queuedCount', 2);
+        ->set('channel', 'telegram')->set('versions.common.0.doc.content.0.content', [['type' => 'text', 'text' => 'Привет, {team}!']])
+        ->call('go', 3)->call('review')->call('confirmCampaign')->call('confirmCampaign')
+        ->assertHasNoErrors()->assertSet('step', 4);
 
     $this->artisan('clients:deliver')->assertSuccessful();
     $this->artisan('clients:deliver')->assertSuccessful();
@@ -224,7 +226,7 @@ test('outreach copies unique phones from selected teams across pages independent
     }
     Team::create(['current_name' => 'Вне сегмента', 'phone' => '79001110004']);
 
-    Livewire::actingAs(User::factory()->create())->test(BulkOutreach::class)
+    Livewire::actingAs(User::factory()->create())->test(BulkOutreach::class)->call('createCampaign')
         ->set('lifecycleFilter', 'ядро сообщества')
         ->assertSee('Скопировать все номера')->assertSeeHtml('></textarea>')
         ->assertSee('+79001110001')->assertDontSee('+79001110009')
@@ -235,9 +237,9 @@ test('outreach copies unique phones from selected teams across pages independent
         ->call('toggle', $excluded->id)->set('channel', 'telegram')
         ->assertSeeHtml('>+79001110001,+79001110002</textarea>')->assertSee('У капитана другой мессенджер')
         ->set('channel', 'vk')->assertSeeHtml('>+79001110001,+79001110002</textarea>')
-        ->set('messageText', 'Привет, {team}!')->call('send')
-        ->assertHasNoErrors()->assertSet('queuedCount', 1)
-        ->assertSeeHtml('>+79001110001,+79001110002</textarea>');
+        ->set('versions.common.0.doc.content.0.content', [['type' => 'text', 'text' => 'Привет, {team}!']])
+        ->call('go', 3)->call('review')->call('confirmCampaign')
+        ->assertHasNoErrors()->assertSet('step', 4);
 
-    expect(ClientMessage::where('kind', 'campaign')->pluck('team_id')->all())->toBe([$vkTeam->id]);
+    expect(OutreachItem::query()->pluck('team_id')->all())->toBe([$vkTeam->id]);
 });

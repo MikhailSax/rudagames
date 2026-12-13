@@ -13,6 +13,7 @@ class ClientMessage extends Model
     public const SUBSCRIBER_GAME_NOTICE = 'subscriber_game_notice';
 
     public const STATUS_LABELS = [
+        'processing' => 'Отправляется', 'stopped' => 'Остановлено',
         'sent' => 'Принято мессенджером',
         'pending' => 'В очереди',
         'sending' => 'Отправляется',
