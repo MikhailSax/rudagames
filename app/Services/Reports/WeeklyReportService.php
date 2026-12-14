@@ -8,8 +8,12 @@ use App\Models\Game;
 use App\Models\Income;
 use App\Models\GameParticipation;
 use App\Models\Team;
+use App\Models\TeamSegmentationRule;
 use App\Models\WeeklyReport;
+use App\Services\TeamSegmentation\Attendance;
+use App\Services\TeamSegmentation\Profiles;
 use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 
@@ -24,11 +28,16 @@ class WeeklyReportService
 {
     public function generateFor(CarbonInterface $periodStart, CarbonInterface $periodEnd): WeeklyReport
     {
+        return app(Profiles::class)->withRules(fn (TeamSegmentationRule $rules) => $this->generate($periodStart, $periodEnd, $rules));
+    }
+
+    private function generate(CarbonInterface $periodStart, CarbonInterface $periodEnd, TeamSegmentationRule $rules): WeeklyReport
+    {
         $periodStart = $periodStart->copy()->startOfDay();
         $periodEnd = $periodEnd->copy()->endOfDay();
 
         $sales = $this->calculateSales($periodStart, $periodEnd);
-        $clients = $this->calculateClients($periodStart, $periodEnd);
+        $clients = $this->calculateClients($periodStart, $periodEnd, $rules);
         $marketing = $this->calculateMarketing($periodStart, $periodEnd);
 
         // Не используем updateOrCreate(['period_start' => ..., 'period_end' => ...], ...) напрямую:
@@ -61,7 +70,7 @@ class WeeklyReportService
      */
     public function generateForPreviousWeek(): WeeklyReport
     {
-        $start = now()->subWeek()->startOfWeek();
+        $start = now(config('games.timezone'))->subWeek()->startOfWeek();
         $end = now()->subWeek()->endOfWeek();
 
         return $this->generateFor($start, $end);
@@ -109,8 +118,12 @@ class WeeklyReportService
         ];
     }
 
-    private function calculateClients(CarbonInterface $start, CarbonInterface $end): array
+    private function calculateClients(CarbonInterface $start, CarbonInterface $end, TeamSegmentationRule $rules): array
     {
+        if ($rules->version > 0) {
+            return $this->calculateSegmentedClients($start, $end, $rules);
+        }
+
         // Новые: первая игра команды пришлась на этот период
         $newTeamsCount = Team::query()
             ->whereBetween('first_game_at', [$start, $end])
@@ -149,6 +162,63 @@ class WeeklyReportService
             'lost_teams_count' => $lostTeamsCount,
             'reactivated_teams_count' => $reactivatedTeamsCount,
         ];
+    }
+
+    private function calculateSegmentedClients(CarbonInterface $start, CarbonInterface $end, TeamSegmentationRule $rules): array
+    {
+        $localStart = $start->toDateString().' 00:00:00';
+        $localEnd = $end->toDateString().' 23:59:59';
+        $utcStart = Attendance::utcStart($localStart)->getTimestamp();
+        $utcEnd = Attendance::utcStart($localEnd)->getTimestamp();
+        $now = CarbonImmutable::now('UTC');
+        $attendance = app(Attendance::class);
+        $counts = [
+            'new_teams_count' => 0,
+            'returning_teams_count' => 0,
+            'lost_teams_count' => 0,
+            'reactivated_teams_count' => 0,
+        ];
+
+        Team::query()->chunkById(Attendance::TEAM_BATCH_SIZE, function ($teams) use ($attendance, $now, $rules, $localStart, $localEnd, $utcStart, $utcEnd, &$counts) {
+            $history = $attendance->history($teams->modelKeys(), $now);
+            foreach ($teams as $team) {
+                $games = $history->get($team->id);
+                if ($games === null) {
+                    continue;
+                }
+
+                if ($team->activity_status === 'потерянная') {
+                    $last = Attendance::utcStart($games->last()->played_at)->getTimestamp();
+                    $lostAt = $last + $rules->lost_days * 86400 + 1;
+                    if ($lostAt >= $utcStart && $lostAt <= $utcEnd) {
+                        $counts['lost_teams_count']++;
+                    }
+                }
+
+                $firstInPeriod = $games->first(fn ($game) => $game->played_at >= $localStart && $game->played_at <= $localEnd);
+                if ($firstInPeriod === null) {
+                    continue;
+                }
+
+                $previous = $games->last(fn ($game) => $game->played_at < $localStart);
+                if ($previous === null) {
+                    $counts['new_teams_count']++;
+
+                    continue;
+                }
+
+                $counts['returning_teams_count']++;
+                if (Attendance::elapsedBeyond(
+                    Attendance::utcStart($previous->played_at),
+                    Attendance::utcStart($firstInPeriod->played_at),
+                    $rules->dormant_days,
+                )) {
+                    $counts['reactivated_teams_count']++;
+                }
+            }
+        });
+
+        return $counts;
     }
 
     private function countReactivatedTeams(CarbonInterface $start, CarbonInterface $end): int

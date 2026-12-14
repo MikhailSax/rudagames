@@ -288,6 +288,15 @@
                             </flux:table.cell>
                             <flux:table.cell>
                                 <flux:text size="sm" variant="subtle">{{ $registration->created_at->format('d.m.Y H:i') }}</flux:text>
+                                @if ($registration->cancelled_at !== null)
+                                    <flux:badge size="sm" color="zinc">Отменена в CRM</flux:badge>
+                                @endif
+                                @if ($this->game->isOpenForRegistration())
+                                    <flux:button size="xs" variant="ghost"
+                                        wire:click="setRudaRegistrationCancelled({{ $registration->id }}, {{ $registration->cancelled_at === null ? 'true' : 'false' }})">
+                                        {{ $registration->cancelled_at === null ? 'Отметить отмену в CRM' : 'Восстановить в CRM' }}
+                                    </flux:button>
+                                @endif
                             </flux:table.cell>
                         </flux:table.row>
                     @endforeach

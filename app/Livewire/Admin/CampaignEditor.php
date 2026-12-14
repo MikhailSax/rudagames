@@ -43,6 +43,9 @@ trait CampaignEditor
     public ?array $confirmation = null;
 
     #[Locked]
+    public ?int $savedRecipientCount = null;
+
+    #[Locked]
     public ?array $undoBlock = null;
 
     #[Locked]
@@ -371,13 +374,17 @@ trait CampaignEditor
         return $c;
     }
 
-    private function persist(): Campaign
+    private function persist(?int $recipientCount = null): Campaign
     {
         $c = $this->recordId ? $this->lockedRecord(['draft']) : new Campaign(['draft_key' => $this->draftKey, 'author' => auth('web')->id()]);
         if (! $c->exists && Campaign::where('draft_key', $this->draftKey)->exists()) {
             throw new InvalidArgumentException('Рассылка уже сохранена');
         }
-        $c->fill(['title' => $this->title, 'audience' => $this->audience, 'channel' => $this->channel, 'status' => 'draft', 'revision' => $this->revision + 1, 'form' => $this->form()])->save();
+        $form = $this->form();
+        if ($recipientCount !== null) {
+            $form['saved_recipient_count'] = $recipientCount;
+        }
+        $c->fill(['title' => $this->title, 'audience' => $this->audience, 'channel' => $this->channel, 'status' => 'draft', 'revision' => $this->revision + 1, 'form' => $form])->save();
         $c->logEvent('Сохранена редакция '.$c->revision);
 
         return $c;
@@ -407,9 +414,10 @@ trait CampaignEditor
         $this->attempt(function () {
             $this->defaultTitle();
             $this->validateForm();
-            $c = DB::transaction(fn () => $this->persist());
+            $c = DB::transaction(fn () => $this->persist(Audience::recipientCount($this->form())));
             $this->recordId = $c->id;
             $this->revision = $c->revision;
+            $this->savedRecipientCount = $c->form['saved_recipient_count'];
             $this->confirmation = null;
             $this->notice = 'Сохранено в '.now(config('games.timezone'))->format('H:i:s');
             $this->dispatch('outreach-clean');
@@ -438,6 +446,7 @@ trait CampaignEditor
         } elseif ($c->status !== 'draft') {
             $this->step = 4;
         } else {
+            $this->savedRecipientCount = $c->form['saved_recipient_count'] ?? null;
             $this->notice = 'Сохранено '.$c->updated_at->timezone(config('games.timezone'))->format('d.m.Y H:i').' · доступность пересчитана';
         }
     }
@@ -492,6 +501,9 @@ trait CampaignEditor
                 $c->starts_at = $this->time();
                 $plan = Audience::plan($this->form(), fn ($row, $blocks) => Delivery::enqueue($c, $row, $blocks));
                 if ($plan['errors'] || $plan['hash'] !== $this->confirmation['hash']) {
+                    if ($plan['people'] !== $this->confirmation['people']) {
+                        throw new InvalidArgumentException('Количество получателей изменилось с '.$this->confirmation['people'].' до '.$plan['people'].'. Проверьте сводку и подтвердите снова.');
+                    }
                     throw new InvalidArgumentException('Состав или содержимое изменились. Проверьте сводку и подтвердите снова.');
                 }
                 $c->starts_at = $this->time();

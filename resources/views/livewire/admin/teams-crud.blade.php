@@ -65,6 +65,8 @@
         </flux:select>
     </div>
 
+    <flux:link :href="route('admin.team-segmentation')" wire:navigate class="self-start">Правила сегментации</flux:link>
+
     <flux:table>
         <flux:table.columns>
             <flux:table.column>Команда</flux:table.column>

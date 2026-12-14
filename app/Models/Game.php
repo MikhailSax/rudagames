@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Services\RegistrationNotifications\DeliverRegistrations;
+use App\Services\TeamSegmentation\RefreshTeams;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -18,6 +19,10 @@ use Illuminate\Validation\ValidationException;
 class Game extends Model
 {
     use HasFactory;
+
+    private const DURATION_MINUTES = 210;
+
+    private array $segmentTeamsBeforeDelete = [];
 
     protected $fillable = [
         'ruda_event_day_id',
@@ -83,7 +88,17 @@ class Game extends Model
             if ($game->wasChanged(['cancelled_at', 'played_at'])) {
                 app(DeliverRegistrations::class)->rescheduleReminders($game);
             }
+
+            if ($game->wasChanged(['cancelled_at', 'deleted_at', 'played_at'])) {
+                $segments = app(RefreshTeams::class);
+                $segments->afterCommit($segments->gameTeams($game));
+            }
         });
+
+        static::deleting(function (Game $game): void {
+            $game->segmentTeamsBeforeDelete = app(RefreshTeams::class)->gameTeams($game);
+        });
+        static::deleted(fn (Game $game) => app(RefreshTeams::class)->afterCommit($game->segmentTeamsBeforeDelete));
     }
 
     /** @param array<string, mixed> $attributes */
@@ -169,6 +184,12 @@ class Game extends Model
     public function scopeNotDeleted(Builder $query): void
     {
         $query->whereNull('games.deleted_at');
+    }
+
+    public static function latestCompletedStart(?CarbonInterface $now = null): string
+    {
+        return ($now ?? now())->avoidMutation()->setTimezone(config('games.timezone'))
+            ->subMinutes(self::DURATION_MINUTES)->toDateTimeString();
     }
 
     /** @param Builder<Game> $query */

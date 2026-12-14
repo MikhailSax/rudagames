@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\TeamSegmentation\RefreshTeams;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -17,6 +18,12 @@ class GameRegistration extends Model
     protected $fillable = ['participant_id', 'team_id', 'team_name', 'players_count', 'captain_name', 'captain_phone', 'comment'];
 
     protected $casts = ['cancelled_at' => 'datetime', 'registered_at' => 'datetime', 'previous_team_names' => 'array'];
+
+    protected static function booted(): void
+    {
+        static::saved(fn (self $registration) => app(RefreshTeams::class)->registrationSaved($registration));
+        static::deleted(fn (self $registration) => app(RefreshTeams::class)->afterCommit([$registration->team_id]));
+    }
 
     /** @return BelongsTo<Team, $this> */
     public function team(): BelongsTo

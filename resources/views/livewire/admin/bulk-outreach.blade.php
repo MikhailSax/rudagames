@@ -104,6 +104,9 @@
                 <flux:card class="space-y-3">
                     <flux:heading>{{$audiences[$audience]}} · {{$channels[$channel]}}</flux:heading>
                     @if(isset($plan['series']))
+                        @if ($savedRecipientCount !== null && $savedRecipientCount !== $plan['people'])
+                            <p class="font-medium">После сохранения черновика число получателей изменилось с {{ $savedRecipientCount }} до {{ $plan['people'] }}.</p>
+                        @endif
                         <p>Отмечено {{$plan['count']}} · людей {{$plan['people']}} · серий {{array_sum($plan['series'])}} (Telegram {{$plan['series']['telegram']}}, VK {{$plan['series']['vk']}}) · сообщений {{$plan['messages']}}</p>
                         @include('livewire.admin.partials.outreach-exclusions',['excluded'=>$plan['excluded']])
                     @endif

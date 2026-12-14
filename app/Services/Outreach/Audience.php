@@ -131,6 +131,18 @@ class Audience
         return $vars;
     }
 
+    public static function recipientCount(array $form): int
+    {
+        $people = [];
+        foreach (self::rows($form) as [,$participant,,$issues]) {
+            if ($participant && $issues === []) {
+                $people[$participant->player_id ?: -$participant->id] = true;
+            }
+        }
+
+        return count($people);
+    }
+
     public static function plan(array $form, ?callable $save = null): array
     {
         $people = [];

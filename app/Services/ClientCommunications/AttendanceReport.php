@@ -3,6 +3,7 @@
 namespace App\Services\ClientCommunications;
 
 use App\Models\Game;
+use App\Services\TeamSegmentation\RefreshTeams;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -52,6 +53,8 @@ class AttendanceReport
                     'website_registration_id' => $registrationId, 'registration_matched_at' => $time,
                 ]);
             }
+            $segments = app(RefreshTeams::class);
+            $segments->afterCommit($segments->gameTeams($game));
         }, attempts: 3);
     }
 
@@ -72,6 +75,8 @@ class AttendanceReport
                 'registration_matched_at' => $registrationId === null ? null : ($row->website_registration_id === $registrationId ? $row->registration_matched_at : now('UTC')),
                 'registration_match_manual' => true,
             ])->save();
+            $segments = app(RefreshTeams::class);
+            $segments->afterCommit($segments->gameTeams($game));
         }, attempts: 3);
     }
 }

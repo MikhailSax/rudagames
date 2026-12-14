@@ -19,6 +19,8 @@
             </flux:select>
         </div>
 
+        <flux:link :href="route('admin.team-segmentation')" target="_blank" rel="noopener" class="self-start">Правила сегментации</flux:link>
+
         <flux:card>
             <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
                 <div class="space-y-2">

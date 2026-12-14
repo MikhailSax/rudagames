@@ -4,6 +4,9 @@ namespace App\Console\Commands;
 
 use App\Models\GameRegistration;
 use App\Models\Team;
+use App\Models\TeamSegmentationRule;
+use App\Services\TeamSegmentation\Profiles;
+use Carbon\CarbonInterface;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -31,16 +34,25 @@ class RecalculateTeamProfiles extends Command
 
     // 365+ дней -> "потерянная"
 
-    public function handle(): int
+    public function handle(Profiles $profiles): int
     {
-        $now = Carbon::now();
-        $processed = 0;
+        $processed = $profiles->withRules(function (TeamSegmentationRule $rules) use ($profiles) {
+            $now = now();
+            $processed = 0;
+            $legacy = $rules->version === 0;
 
-        Team::query()->chunkById(200, function ($teams) use ($now, &$processed) {
-            foreach ($teams as $team) {
-                $this->recalculateOne($team, $now);
-                $processed++;
+            Team::query()->chunkById(200, function ($teams) use ($now, $legacy, &$processed) {
+                foreach ($teams as $team) {
+                    $this->recalculateOne($team, $now, $legacy);
+                    $processed++;
+                }
+            });
+
+            if (! $legacy) {
+                $profiles->persist(Team::query(), $rules, $now);
             }
+
+            return $processed;
         });
 
         $this->info("Пересчитано команд: {$processed}");
@@ -48,10 +60,10 @@ class RecalculateTeamProfiles extends Command
         return self::SUCCESS;
     }
 
-    private function recalculateOne(Team $team, Carbon $now): void
+    private function recalculateOne(Team $team, CarbonInterface $now, bool $legacy): void
     {
         if ($team->captain_participant_id !== null) {
-            $this->recalculateCaptainTeam($team, $now);
+            $this->recalculateCaptainTeam($team, $now, $legacy);
 
             return;
         }
@@ -82,14 +94,6 @@ class RecalculateTeamProfiles extends Command
             ? (int) round($firstGame->diffInDays($lastGame) / ($gamesCount - 1))
             : null;
 
-        // Есть ли у команды будущая (ещё не прошедшая) игра —
-        // тогда команда не может считаться "остывающей/потерянной"
-        $hasUpcomingGame = DB::table('game_participations')
-            ->join('games', 'games.id', '=', 'game_participations.game_id')
-            ->where('game_participations.team_id', $team->id)
-            ->where('games.played_at', '>', $now)
-            ->exists();
-
         $favoriteProductId = DB::table('game_participations')
             ->join('games', 'games.id', '=', 'game_participations.game_id')
             ->where('game_participations.team_id', $team->id)
@@ -98,23 +102,32 @@ class RecalculateTeamProfiles extends Command
             ->orderByDesc('cnt')
             ->value('games.product_id');
 
-        $team->update([
-            'first_game_at' => $firstGame,
-            'last_game_at' => $lastGame,
-            'games_count' => $gamesCount,
+        $financialProfile = [
             'total_revenue' => $agg->total_revenue,
             'avg_team_size' => round($agg->avg_team_size, 2),
             'avg_interval_days' => $avgIntervalDays,
-            'lifecycle_stage' => $this->lifecycleStage($gamesCount),
-            'activity_status' => $hasUpcomingGame
-                ? 'активная'
-                : $this->activityStatus($lastGame, $now),
             'ltv' => $agg->total_revenue,
             'favorite_product_id' => $favoriteProductId,
-        ]);
+        ];
+        if ($legacy) {
+            $hasUpcomingGame = DB::table('game_participations')
+                ->join('games', 'games.id', '=', 'game_participations.game_id')
+                ->where('game_participations.team_id', $team->id)
+                ->where('games.played_at', '>', $now)
+                ->exists();
+            $financialProfile += [
+                'first_game_at' => $firstGame,
+                'last_game_at' => $lastGame,
+                'games_count' => $gamesCount,
+                'lifecycle_stage' => $this->lifecycleStage($gamesCount),
+                'activity_status' => $hasUpcomingGame ? 'активная' : $this->activityStatus($lastGame, $now),
+            ];
+        }
+
+        $team->update($financialProfile);
     }
 
-    private function recalculateCaptainTeam(Team $team, Carbon $now): void
+    private function recalculateCaptainTeam(Team $team, CarbonInterface $now, bool $legacy): void
     {
         $participations = DB::table('game_participations')
             ->join('games', 'games.id', '=', 'game_participations.game_id')
@@ -124,18 +137,21 @@ class RecalculateTeamProfiles extends Command
             ->where(fn ($query) => $query->where('game_participations.team_id', $team->id)
                 ->orWhere(fn ($entry) => $entry->where('game_registrations.team_id', $team->id)->whereNull('game_registrations.cancelled_at')));
 
-        $history = (clone $participations)->selectRaw('COUNT(DISTINCT games.id) as game_count, MAX(games.played_at) as last_game_at')->first();
-        $upcoming = GameRegistration::query()->whereBelongsTo($team)->whereNull('cancelled_at')
-            ->whereHas('game', fn ($query) => $query->upcoming()->whereNull('cancelled_at'))->exists();
         $favorite = (clone $participations)->select('games.product_id')->groupBy('games.product_id')
             ->orderByRaw('COUNT(DISTINCT games.id) DESC')->orderBy('games.product_id')->value('games.product_id');
-        $lastGame = $history->last_game_at === null ? null : Carbon::parse($history->last_game_at, config('games.timezone'));
+        $profile = ['favorite_product_id' => $favorite];
+        if ($legacy) {
+            $history = (clone $participations)->selectRaw('COUNT(DISTINCT games.id) as game_count, MAX(games.played_at) as last_game_at')->first();
+            $upcoming = GameRegistration::query()->whereBelongsTo($team)->whereNull('cancelled_at')
+                ->whereHas('game', fn ($query) => $query->upcoming()->whereNull('cancelled_at'))->exists();
+            $lastGame = $history->last_game_at === null ? null : Carbon::parse($history->last_game_at, config('games.timezone'));
+            $profile += [
+                'lifecycle_stage' => $this->lifecycleStage((int) $history->game_count),
+                'activity_status' => $upcoming ? 'активная' : ($lastGame ? $this->activityStatus($lastGame, $now) : null),
+            ];
+        }
 
-        $team->update([
-            'lifecycle_stage' => $this->lifecycleStage((int) $history->game_count),
-            'activity_status' => $upcoming ? 'активная' : ($lastGame ? $this->activityStatus($lastGame, $now) : null),
-            'favorite_product_id' => $favorite,
-        ]);
+        $team->update($profile);
     }
 
     private function lifecycleStage(int $gamesCount): string
@@ -148,7 +164,7 @@ class RecalculateTeamProfiles extends Command
         };
     }
 
-    private function activityStatus(Carbon $lastGame, Carbon $now): string
+    private function activityStatus(Carbon $lastGame, CarbonInterface $now): string
     {
         $daysSince = $lastGame->diffInDays($now);
 

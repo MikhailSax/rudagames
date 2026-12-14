@@ -14,6 +14,7 @@ use App\Livewire\Admin\AnalyticsDashboard;
 use App\Livewire\Admin\ClientChat;
 use App\Livewire\Admin\MessageScenarios;
 use App\Livewire\Admin\ProductsCrud;
+use App\Livewire\Admin\TeamSegmentation;
 use App\Livewire\Admin\TeamsCrud;
 use App\Livewire\Admin\VenuesCrud;
 use Illuminate\Support\Facades\Route;
@@ -78,6 +79,10 @@ Route::post('/ruda/webhook/{secret}/{event}', RudaWebhookController::class)
 Route::get('/admin/teams', TeamsCrud::class)
     ->middleware('auth:web')
     ->name('admin.teams');
+
+Route::get('/admin/teams/segmentation', TeamSegmentation::class)
+    ->middleware('auth:web')
+    ->name('admin.team-segmentation');
 
 Route::get('/admin/analytics', AnalyticsDashboard::class)
     ->middleware('auth:web')

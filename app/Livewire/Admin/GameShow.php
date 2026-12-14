@@ -362,6 +362,19 @@ class GameShow extends Component
             ->map(fn (RudaRegistration $registration): ?string => $registration->smsPhone()));
     }
 
+    public function setRudaRegistrationCancelled(int $registrationId, bool $cancelled): void
+    {
+        abort_unless(auth('web')->check(), 403);
+        DB::transaction(function () use ($registrationId, $cancelled): void {
+            $game = Game::query()->lockForUpdate()->findOrFail($this->game->id);
+            abort_unless($game->isOpenForRegistration(), 422);
+            $game->rudaRegistrations()->lockForUpdate()->findOrFail($registrationId)
+                ->update(['cancelled_at' => $cancelled ? now() : null]);
+        }, attempts: 3);
+
+        unset($this->registrations, $this->registrationPhoneList);
+    }
+
     #[Computed]
     public function participationPhoneList(): string
     {

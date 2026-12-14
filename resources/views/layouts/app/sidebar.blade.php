@@ -18,13 +18,16 @@
             <flux:sidebar.group
                 heading="Игры и команды"
                 expandable
-                :expanded="request()->routeIs('admin.games', 'admin.games.*', 'admin.teams', 'admin.players', 'admin.products', 'admin.venues')"
+                :expanded="request()->routeIs('admin.games', 'admin.games.*', 'admin.teams', 'admin.team-segmentation', 'admin.players', 'admin.products', 'admin.venues')"
             >
                 <flux:sidebar.item icon="calendar" :href="route('admin.games')" :current="request()->routeIs('admin.games', 'admin.games.*')" wire:navigate>
                     {{ __('Игры') }}
                 </flux:sidebar.item>
                 <flux:sidebar.item icon="users" :href="route('admin.teams')" :current="request()->routeIs('admin.teams')" :badge="$pendingTeamRequests ?: null" badge-color="amber" wire:navigate>
                     {{ __('Команды') }}
+                </flux:sidebar.item>
+                <flux:sidebar.item icon="adjustments-horizontal" :href="route('admin.team-segmentation')" :current="request()->routeIs('admin.team-segmentation')" wire:navigate>
+                    Сегментация команд
                 </flux:sidebar.item>
                 <flux:sidebar.item icon="user-group" :href="route('admin.players')" :current="request()->routeIs('admin.players')" wire:navigate>
                     {{ __('Игроки') }}
